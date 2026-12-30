@@ -60,7 +60,7 @@ impl App {
         let n = doc.ents.len();
         self.place(&mut doc);
         self.doc = doc;
-        (self.title_edit, self.title_asked) = (None, false);
+        (self.title_edit, self.title_asked, self.adopt_offer, self.field_edit) = (None, false, false, None);
         self.undo.clear();
         self.redo.clear();
         self.cancel();
@@ -144,7 +144,7 @@ impl App {
         }
         let before = self.doc.info.clone();
         self.stamp(&target);
-        let prims = frame::layout(&self.doc, &self.prefs, &self.font, Some(&target));
+        let prims = frame::auto_layout(&self.doc, &self.prefs, &self.font, Some(&target));
         let font = if self.font.data.is_some() { self.prefs.font_file.as_str() } else { "" };
         let bytes = dxf::write_dxf_with(&self.doc, &prims, font);
         let number = match versions::archive(&target, &bytes, &self.version_folder(&target)) {
@@ -164,6 +164,7 @@ impl App {
                 None
             }
         };
+        let new_file = !target.exists();
         match std::fs::write(&target, &bytes) {
             Ok(()) => {
                 let note = number.map(|n| format!(" (vorheriger Stand: Version {n})")).unwrap_or_default();
@@ -172,7 +173,13 @@ impl App {
                 self.file = Some(target.clone());
                 self.source = Some(target.clone());
                 self.remember(&target);
+                if !self.doc.info.kunde.is_empty() && frame::find_customer_file(&target, &self.prefs).is_none() {
+                    self.write_customer();
+                }
                 self.ask_customer(&target);
+                if new_file && !self.doc.has_own_frame() && !cfg!(test) {
+                    self.offer_frame();
+                }
                 true
             }
             Err(e) => {
@@ -250,7 +257,7 @@ impl App {
         self.redo.clear();
         self.file = None;
         self.source = None;
-        (self.title_edit, self.title_asked) = (None, false);
+        (self.title_edit, self.title_asked, self.adopt_offer, self.field_edit) = (None, false, false, None);
         self.saved = dxf::write_dxf(&self.doc);
         self.cancel();
         self.msg = "Neue Zeichnung".into();
@@ -340,6 +347,8 @@ impl App {
         }
         self.settings_window(ctx);
         self.title_window(ctx);
+        self.adopt_window(ctx);
+        self.field_window(ctx);
         self.versions_window(ctx);
     }
 }
@@ -349,7 +358,7 @@ impl App {
         versions::root(&self.prefs.drawing_dir, &self.prefs.version_dir)
     }
 
-    fn version_folder(&self, file: &Path) -> PathBuf {
+    pub fn version_folder(&self, file: &Path) -> PathBuf {
         versions::folder(file, &self.prefs.drawing_dir, &self.version_root())
     }
 

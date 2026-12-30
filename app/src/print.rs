@@ -111,7 +111,7 @@ pub fn pdf(doc: &Drawing, set: &Settings, font: &Font, file: Option<&Path>) -> V
         }
         let pat = layer.ltype.pattern();
         match &e.kind {
-            Kind::Line { a, b } => page.path(&[*a, *b], false, page.wide, pat),
+            Kind::Line { a, b } => page.path(&[*a, *b], false, e.width.unwrap_or(page.wide), pat),
             Kind::Circle { c, r } => page.path(&arc(*c, *r, 0.0, 0.0), true, page.wide, pat),
             Kind::Arc { c, r, a0, a1 } => page.path(&arc(*c, *r, *a0, *a1), false, page.wide, pat),
             Kind::Poly { pts, closed } => page.path(pts, *closed, page.wide, pat),
@@ -139,7 +139,7 @@ pub fn pdf(doc: &Drawing, set: &Settings, font: &Font, file: Option<&Path>) -> V
         }
     }
     let at = |p: V| doc.origin + p * n;
-    for prim in frame::layout(doc, set, font, file) {
+    for prim in frame::auto_layout(doc, set, font, file) {
         match prim {
             Prim::Line { a, b, width } => page.path(&[at(a), at(b)], false, width, &[]),
             Prim::Text { p, h, s, align } => page.text(at(p), h * n, 0.0, &s, align),
@@ -209,7 +209,7 @@ mod tests {
     fn page_has_sheet_size_and_true_scale() {
         let mut d = Drawing::default();
         d.style.scale = 10.0;
-        d.ents.push(Ent { layer: 0, color: None, kind: Kind::Line { a: v(0.0, 0.0), b: v(1000.0, 0.0) } });
+        d.ents.push(Ent { width: None, layer: 0, color: None, kind: Kind::Line { a: v(0.0, 0.0), b: v(1000.0, 0.0) } });
         let set = Settings { frame_on: false, ..Settings::default() };
         d.origin = v(500.0, 0.0) - v(1485.0, 1050.0);
         let text = String::from_utf8_lossy(&pdf(&d, &set, &Font::default(), None)).into_owned();

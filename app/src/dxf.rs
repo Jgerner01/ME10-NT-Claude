@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 // ------------------------------------------------------------------ writing (R12 ASCII DXF)
 
-fn aci_name_ok(s: &str) -> String {
+pub fn aci_name_ok(s: &str) -> String {
     s.chars().map(|c| if c.is_alphanumeric() || c == '_' || c == '-' || c == '$' { c } else { '_' }).collect()
 }
 
@@ -109,6 +109,12 @@ fn write_info(w: &mut W, doc: &Drawing) {
     put("frei", format!("{};{}", doc.sheet.custom.0, doc.sheet.custom.1));
     put("blatt", format!("{};{}", fmt_g(doc.origin.x), fmt_g(doc.origin.y)));
     put("version", doc.info.version.to_string());
+    if let Some(on) = doc.block {
+        put("feld", u8::from(on).to_string());
+    }
+    for l in doc.layers.iter().filter(|l| l.frame) {
+        put("rahmenlayer", aci_name_ok(&l.name));
+    }
     for (key, val) in doc.info.clone().texts() {
         put(key, val.clone());
     }
@@ -130,6 +136,7 @@ fn read_info(doc: &mut Drawing, comment: &str) {
         }
         "blatt" => doc.origin = pair().unwrap_or(doc.origin),
         "version" => doc.info.version = val.parse().unwrap_or(0),
+        "feld" => doc.block = Some(val == "1"),
         _ => {
             if let Some((_, text)) = doc.info.texts().into_iter().find(|(k, _)| *k == key) {
                 *text = val.to_string();
@@ -269,6 +276,10 @@ pub fn write_dxf_with(doc: &Drawing, frame: &[Prim], font_file: &str) -> Vec<u8>
                 ent_head(&mut w, "LINE", doc, e);
                 w.pt(10, *a);
                 w.pt(11, *b);
+                if let Some(width) = e.width {
+                    w.g(1001, "ME10NT");
+                    w.f(1040, width);
+                }
             }
             Kind::Circle { c, r } => {
                 ent_head(&mut w, "CIRCLE", doc, e);
@@ -789,7 +800,7 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
     if prs.is_empty() {
         return Err("Keine DXF-Daten gefunden".into());
     }
-    let mut doc = Drawing { layers: vec![Layer { name: "0".into(), color: 7, ltype: LType::Solid, visible: true }], ents: vec![], cur_layer: 0, style: DimStyle::default(), sheet: Sheet::default(), origin: v(f64::NAN, f64::NAN), info: TitleInfo::default() };
+    let mut doc = Drawing { layers: vec![Layer { name: "0".into(), color: 7, ltype: LType::Solid, visible: true, frame: false }], ents: vec![], cur_layer: 0, style: DimStyle::default(), sheet: Sheet::default(), origin: v(f64::NAN, f64::NAN), info: TitleInfo::default(), block: None };
     for p in prs.iter().filter(|p| p.0 == 999) {
         read_info(&mut doc, &p.1);
     }
@@ -860,7 +871,7 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
                 }
                 in_layer = p.1 == "LAYER";
                 if in_layer {
-                    cur_l = Some(Layer { name: String::new(), color: 7, ltype: LType::Solid, visible: true });
+                    cur_l = Some(Layer { name: String::new(), color: 7, ltype: LType::Solid, visible: true, frame: false });
                 }
             } else if in_layer {
                 if let Some(l) = cur_l.as_mut() {
@@ -909,13 +920,20 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
         }
     }
     let mut all: Vec<(Kind, Option<String>, Option<u8>)> = vec![];
+    let mut widths: Vec<(usize, f64)> = vec![];
     if let Some(e) = sections.get("ENTITIES") {
         for r in group_entities(e).iter().filter(|r| r.s(8) != Some(frame::LAYER)) {
+            if let Some(width) = r.f(1040).filter(|_| r.kind == "LINE" && r.s(1001) == Some("ME10NT")) {
+                widths.push((all.len(), width));
+            }
             entity_kinds(r, &blocks, 0, &mut all);
         }
     } else {
         // some files have no sections: treat everything as entities
         for r in &group_entities(&prs) {
+            if let Some(width) = r.f(1040).filter(|_| r.kind == "LINE" && r.s(1001) == Some("ME10NT")) {
+                widths.push((all.len(), width));
+            }
             entity_kinds(r, &blocks, 0, &mut all);
         }
     }
@@ -924,9 +942,19 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
             Some(n) => doc.layer_index(&n),
             None => 0,
         };
-        doc.ents.push(Ent { layer, color: c, kind: k });
+        doc.ents.push(Ent { width: None, layer, color: c, kind: k });
     }
     doc.apply_dim_sizes();
+    for (i, width) in widths {
+        if let Some(e) = doc.ents.get_mut(i) {
+            e.width = Some(width);
+        }
+    }
+    for name in prs.iter().filter(|p| p.0 == 999).filter_map(|p| p.1.strip_prefix("ME10NT:rahmenlayer=")) {
+        if let Some(l) = doc.layers.iter_mut().find(|l| l.name == name) {
+            l.frame = true;
+        }
+    }
     Ok(doc)
 }
 
@@ -943,7 +971,7 @@ mod tests {
         d.info = TitleInfo { kunde: "Familie Müller".into(), benennung: "Schrank".into(), version: 3, ..Default::default() };
         let style = DimStyle { arrow: ArrowMode::Outside, arrow_fill: false, ..d.style.clone() };
         let kind = DimKind::Angle { vtx: v(0.0, 0.0), p1: v(40.0, 0.0), p2: v(30.0, 30.0), q: v(30.0, 8.0) };
-        d.ents.push(Ent { layer: 0, color: None, kind: Kind::Dim(Dim { kind, text: None, style }) });
+        d.ents.push(Ent { width: None, layer: 0, color: None, kind: Kind::Dim(Dim { kind, text: None, style }) });
         let back = read_dxf(&write_dxf(&d)).unwrap();
         assert_eq!((back.style.scale, back.style.text_size, back.style.decimals, back.style.offset_line), (20.0, 5.0, 0, 9.0));
         assert_eq!(back.sheet, d.sheet);
@@ -962,7 +990,7 @@ mod tests {
     fn roundtrip_and_demo() {
         let mut d = Drawing::default();
         let st = DimStyle::default();
-        let mk = |k: Kind, layer: usize| Ent { layer, color: None, kind: k };
+        let mk = |k: Kind, layer: usize| Ent { width: None, layer, color: None, kind: k };
         d.ents.push(mk(Kind::Poly { pts: vec![v(0.0, 0.0), v(100.0, 0.0), v(100.0, 60.0), v(0.0, 60.0)], closed: true }, 0));
         d.ents.push(mk(Kind::Circle { c: v(50.0, 30.0), r: 12.0 }, 0));
         d.ents.push(mk(Kind::Arc { c: v(0.0, 0.0), r: 20.0, a0: 0.0, a1: 1.2 }, 0));

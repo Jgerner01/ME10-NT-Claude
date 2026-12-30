@@ -24,6 +24,7 @@ pub enum Act {
     ClearDimText,
     Settings,
     TitleData,
+    AdoptFrame,
     Undo,
     Cancel,
     Confirm,
@@ -180,6 +181,7 @@ pub fn sub_menu(id: MenuId) -> (&'static str, Vec<Row>) {
                 Two(c("NEU", Cmd, Act::FileNew), E),
                 Gap,
                 Two(c("BESCHRIFT", Cmd, Act::TitleData), c("Feld", Opt, Act::TitleData)),
+                Two(c("RAHMEN", Cmd, Act::AdoptFrame), c("in Layer", Opt, Act::AdoptFrame)),
             ],
         ),
     }
@@ -306,6 +308,7 @@ impl App {
             Act::ClearDimText => self.dim_text.clear(),
             Act::Settings => self.open_settings(crate::prefs_ui::Tab::Dim),
             Act::TitleData => self.open_title(),
+            Act::AdoptFrame => self.adopt_offer = true,
             Act::Undo => self.do_undo(),
             Act::Cancel => {
                 self.cancel();

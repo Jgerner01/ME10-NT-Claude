@@ -146,6 +146,10 @@ impl App {
                     self.open_title();
                     ui.close();
                 }
+                if ui.button("Rahmen in Layer übernehmen …").clicked() {
+                    self.adopt_offer = true;
+                    ui.close();
+                }
                 if ui.button("Versionen …").clicked() {
                     self.open_versions();
                     ui.close();
@@ -210,7 +214,7 @@ impl App {
                 let c = std::mem::take(&mut self.cmd);
                 self.exec_cmd(&c);
                 r.request_focus();
-            } else if self.dlg.is_none() && self.prefs_edit.is_none() && self.title_edit.is_none() && ui.memory(|m| m.focused().is_none()) {
+            } else if self.dlg.is_none() && self.prefs_edit.is_none() && self.title_edit.is_none() && self.field_edit.is_none() && ui.memory(|m| m.focused().is_none()) {
                 r.request_focus();
             }
         });
@@ -337,7 +341,7 @@ impl eframe::App for App {
         if esc {
             if self.dlg.is_some() {
                 self.dlg = None;
-            } else if self.pts.is_empty() && self.picked.is_none() && self.dim_circ.is_none() && self.chain.is_none() && self.pending_text.is_none() {
+            } else if self.pts.is_empty() && self.picked.is_none() && self.dim_circ.is_none() && self.chain.is_none() && self.pending_text.is_none() && self.held.is_none() {
                 self.tool = Tool::None;
                 self.msg = self.prompt();
             } else {

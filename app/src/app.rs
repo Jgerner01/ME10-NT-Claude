@@ -221,6 +221,15 @@ pub struct App {
     pub move_sheet: bool,
     pub title_edit: Option<TitleInfo>,
     pub title_asked: bool,
+    /// Rückfrage „Rahmen in einen Layer übernehmen?“ offen
+    pub adopt_offer: bool,
+    pub held: Option<crate::interact::Held>,
+    /// angesammelte Rasterungen des Mausrads
+    pub wheel: f32,
+    /// Mausposition ohne Fang
+    pub raw_cursor: V,
+    /// Eingabe in ein Feld des Beschriftungsfeldes: Feld, Angaben, Bildschirmpunkt, neu geöffnet
+    pub field_edit: Option<(crate::frame::Field, TitleInfo, egui::Pos2, bool)>,
     pub show_about: bool,
     pub fit_pending: bool,
     pub new_layer: String,
@@ -302,6 +311,11 @@ impl App {
             move_sheet: false,
             title_edit: None,
             title_asked: false,
+            adopt_offer: false,
+            held: None,
+            wheel: 0.0,
+            raw_cursor: v(0.0, 0.0),
+            field_edit: None,
             show_about: false,
             fit_pending: false,
             new_layer: String::new(),
@@ -367,6 +381,7 @@ impl App {
         self.dim_circ = None;
         self.chain = None;
         self.pending_text = None;
+        self.held = None;
         self.sel.clear();
         self.sel_done = false;
         self.win_start = None;
@@ -408,7 +423,11 @@ impl App {
             Tool::Circle3P => format!("Kreis: Punkt {} von 3", n + 1),
             Tool::Arc3 => ["Bogen: Anfangspunkt", "Bogen: Punkt auf dem Bogen", "Bogen: Endpunkt"][n.min(2)].into(),
             Tool::ArcCSE => ["Bogen: Mittelpunkt", "Bogen: Anfangspunkt", "Bogen: Endpunkt (gegen den Uhrzeigersinn)"][n.min(2)].into(),
-            Tool::Text => if self.pending_text.is_some() { "Text: Text eintippen und Enter drücken".into() } else { "Text: Position wählen".into() },
+            Tool::Text => match &self.held {
+                Some(crate::interact::Held { kind: Kind::Text { h, .. }, .. }) => format!("Text hängt an der Maus: klicken setzt ab, Mausrad ändert die Höhe (jetzt {} mm), Rechtsklick bricht ab", (h / self.doc.style.scale * 100.0).round() / 100.0),
+                _ if self.pending_text.is_some() => "Text: Text eintippen und Enter drücken".into(),
+                _ => "Text: Position wählen oder vorhandenen Text anklicken".into(),
+            },
             Tool::Hatch => if n < 3 { format!("Schraffur: Umrisspunkt {} wählen", n + 1) } else { "Schraffur: weiterer Punkt oder Enter/rechte Maustaste = fertig".into() },
             Tool::DimH | Tool::DimV | Tool::DimAl => ["Bemaßung: ersten Punkt wählen", "Bemaßung: zweiten Punkt wählen", "Bemaßung: Lage der Maßlinie wählen"][n.min(2)].into(),
             Tool::DimChain => if self.chain.is_some() { "Maßkette: nächsten Punkt wählen (Ende mit rechter Maustaste)".into() } else { ["Maßkette: ersten Punkt wählen", "Maßkette: zweiten Punkt wählen", "Maßkette: Lage der Maßlinie wählen"][n.min(2)].into() },
@@ -491,7 +510,7 @@ impl App {
         self.push_undo();
         for k in kinds {
             let layer = if matches!(k, Kind::Dim(_)) { self.doc.layer_index("Bemassung") } else { self.doc.cur_layer };
-            self.doc.ents.push(Ent { layer, color: None, kind: k });
+            self.doc.ents.push(Ent { width: None, layer, color: None, kind: k });
         }
     }
 
@@ -513,6 +532,10 @@ impl App {
 
     pub fn on_click(&mut self, p: V) {
         let tol = 8.0 / self.view.s;
+        if self.tool == Tool::Text && self.text_click(p) {
+            self.msg = self.prompt();
+            return;
+        }
         if self.modify_click(p) {
             self.msg = self.prompt();
             return;

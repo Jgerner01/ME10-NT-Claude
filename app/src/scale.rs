@@ -61,7 +61,8 @@ impl Drawing {
 
     /// Texte und Schraffurabstände mit dem Faktor vergrößern (nach einem Maßstabswechsel).
     pub fn scale_annotations(&mut self, factor: f64) {
-        for e in &mut self.ents {
+        let frames: Vec<bool> = self.layers.iter().map(|l| l.frame).collect();
+        for e in self.ents.iter_mut().filter(|e| !frames.get(e.layer).copied().unwrap_or(false)) {
             match &mut e.kind {
                 Kind::Text { h, .. } => *h *= factor,
                 Kind::Hatch { dist, .. } => *dist *= factor,
@@ -79,17 +80,22 @@ impl App {
         }
         self.push_undo();
         // die Zeichnung behält ihre Lage auf dem Blatt
-        if let Some((a, b)) = self.doc.extents() {
+        let mut origin = self.doc.origin;
+        if let Some((a, b)) = self.doc.content().extents() {
             let mid = a.mid(b);
-            self.doc.origin = mid - (mid - self.doc.origin) * (n / old);
+            origin = mid - (mid - origin) * (n / old);
         }
+        self.doc.move_sheet(origin, n / old);
         self.doc.style.scale = n;
         self.doc.apply_dim_sizes();
-        if self.doc.ents.iter().any(|e| matches!(e.kind, Kind::Text { .. } | Kind::Hatch { .. })) {
+        if self.doc.ents.iter().any(|e| !self.doc.is_frame(e) && matches!(e.kind, Kind::Text { .. } | Kind::Hatch { .. })) {
             self.pending_scale = Some(n / old);
         }
         self.fit_pending = true;
         self.msg = format!("Maßstab {}", label(n));
+        if self.doc.has_own_frame() {
+            self.offer_frame();
+        }
     }
 
     /// Blatt mittig um die Zeichnung legen
@@ -127,9 +133,33 @@ impl App {
             self.push_undo();
             self.doc.sheet = sheet;
             self.center_sheet();
+            if self.doc.has_own_frame() {
+                self.offer_frame();
+            }
+        }
+        let mut block = self.doc.block.unwrap_or(self.prefs.block_on);
+        if ui.add_enabled(self.prefs.frame_on, egui::Checkbox::new(&mut block, "Beschriftungsfeld")).changed() {
+            self.push_undo();
+            self.doc.block = Some(block);
+            if self.doc.has_own_frame() {
+                self.offer_frame();
+            }
         }
         ui.checkbox(&mut self.show_sheet, "Blatt");
-        ui.toggle_value(&mut self.move_sheet, "Blatt verschieben").on_hover_text("Mit gedrückter linker Maustaste ziehen");
+        ui.toggle_value(&mut self.move_sheet, "Blatt verschieben").on_hover_text("Ziehen, oder die linke untere Blattecke auf einen Punkt klicken; Rechtsklick beendet");
+        if self.move_sheet {
+            let mut origin = self.doc.origin;
+            ui.label("Ecke X");
+            let x = ui.add(egui::DragValue::new(&mut origin.x).max_decimals(3));
+            ui.label("Y");
+            let y = ui.add(egui::DragValue::new(&mut origin.y).max_decimals(3));
+            if x.gained_focus() || x.drag_started() || y.gained_focus() || y.drag_started() {
+                self.push_undo();
+            }
+            if origin != self.doc.origin {
+                self.doc.move_sheet(origin, 1.0);
+            }
+        }
         if ui.button("Blatt zentrieren").clicked() {
             self.push_undo();
             self.center_sheet();
@@ -170,7 +200,7 @@ mod tests {
         d.style.scale = 20.0;
         let style = DimStyle::default();
         let kind = DimKind::Linear { p1: v(0.0, 0.0), p2: v(2000.0, 0.0), q: v(1000.0, -200.0), angle: 0.0 };
-        d.ents.push(Ent { layer: 0, color: None, kind: Kind::Dim(Dim { kind, text: None, style }) });
+        d.ents.push(Ent { width: None, layer: 0, color: None, kind: Kind::Dim(Dim { kind, text: None, style }) });
         d.apply_dim_sizes();
         let Kind::Dim(dim) = &d.ents[0].kind else { panic!() };
         assert_eq!(dim.geometry().texts[0].h, 70.0);
@@ -186,7 +216,7 @@ mod tests {
     #[test]
     fn estimates_the_scale_of_imported_drawings() {
         let mut d = Drawing::default();
-        d.ents.push(Ent { layer: 0, color: None, kind: Kind::Text { p: v(0.0, 0.0), h: 36.0, rot: 0.0, s: "x".into() } });
+        d.ents.push(Ent { width: None, layer: 0, color: None, kind: Kind::Text { p: v(0.0, 0.0), h: 36.0, rot: 0.0, s: "x".into() } });
         assert_eq!(estimate(&d), 10.0);
     }
 }

@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod adopt;
+mod interact;
 mod dxf;
 mod geom;
 mod mi;

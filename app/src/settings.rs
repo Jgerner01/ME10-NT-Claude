@@ -52,6 +52,10 @@ pub struct Settings {
     /// {jahr} und {firma} werden ersetzt
     pub copyright: String,
     pub customer_file: String,
+    /// Layer für den übernommenen Rahmen
+    pub frame_layer: String,
+    /// die Übernahme von selbst anbieten
+    pub offer_adopt: bool,
     /// TTF-Datei für Zeichnungstexte: Pfad oder Dateiname in den Schriftordnern (leer = Standardschrift)
     pub font_file: String,
 
@@ -65,6 +69,8 @@ pub struct Settings {
     pub decimals: usize,
     pub hatch_angle: f64,
     pub hatch_dist: f64,
+    /// genormte Schrifthöhen nach DIN EN ISO 3098, mit „;“ getrennt
+    pub text_sizes: String,
 
     /// bis Version 0.1.3: A3 statt A4
     #[serde(skip_serializing)]
@@ -106,6 +112,8 @@ impl Default for Settings {
             author: String::new(),
             copyright: "© {jahr} {firma} - Weitergabe nur mit Zustimmung".into(),
             customer_file: "kunde.txt".into(),
+            frame_layer: "Rahmen".into(),
+            offer_adopt: true,
             font_file: "isocpeur.ttf".into(),
             text_size: 3.5,
             arrow_len: 3.0,
@@ -116,6 +124,7 @@ impl Default for Settings {
             decimals: 2,
             hatch_angle: 45.0,
             hatch_dist: 2.0,
+            text_sizes: "1.8; 2.5; 3.5; 5; 7; 10; 14; 20".into(),
             default_a3: false,
         }
     }

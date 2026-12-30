@@ -150,7 +150,7 @@ pub fn read_mi(bytes: &[u8]) -> Result<Drawing, String> {
         };
         if let Some(kd) = kd {
             let li = doc.layer_index(&layer);
-            doc.ents.push(Ent { layer: li, color: mi_color(col), kind: kd });
+            doc.ents.push(Ent { width: None, layer: li, color: mi_color(col), kind: kd });
             count += 1;
         }
     }

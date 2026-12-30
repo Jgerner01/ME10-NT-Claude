@@ -176,12 +176,14 @@ impl App {
                     });
                 }
                 Tab::Block => {
-                    ui.checkbox(&mut edit.block_on, "Beschriftungsfeld");
+                    ui.checkbox(&mut edit.block_on, "Beschriftungsfeld (Vorgabe für Zeichnungen)");
+                    ui.checkbox(&mut edit.offer_adopt, "Übernahme in einen Layer anbieten");
                     egui::Grid::new("block_text").num_columns(2).show(ui, |ui| {
                         text(ui, "Firma", &mut edit.company);
                         text(ui, "Ersteller (Vorgabe)", &mut edit.author);
                         text(ui, "Copyright-Zeile", &mut edit.copyright);
                         text(ui, "Name der Kundendatei", &mut edit.customer_file);
+                        text(ui, "Layer für übernommenen Rahmen", &mut edit.frame_layer);
                         text(ui, "Schriftdatei (TTF)", &mut edit.font_file);
                     });
                     ui.horizontal(|ui| {
@@ -258,6 +260,7 @@ impl App {
                         ui.end_row();
                         number(ui, "Schraffurwinkel (Grad)", &mut edit.hatch_angle, -180.0..=180.0);
                         number(ui, "Schraffurabstand", &mut edit.hatch_dist, 0.1..=100.0);
+                        text(ui, "Texthöhen für das Mausrad (mm)", &mut edit.text_sizes);
                     });
                 }
             });
@@ -329,9 +332,6 @@ impl App {
                         (info.kunde, info.strasse, info.ort, info.auftrag) = (c.name, c.strasse, c.ort, c.auftrag);
                     }
                 }
-                if ui.add_enabled(drawing.is_some(), egui::Button::new("Kundendatei speichern")).clicked() {
-                    self.write_customer(found.as_deref(), drawing.as_deref(), &info);
-                }
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -340,31 +340,40 @@ impl App {
             });
         });
         if ok {
-            if info != self.doc.info {
-                self.push_undo();
-                self.doc.info = info;
+            let changed = info != self.doc.info;
+            self.apply_info(info);
+            if changed && (self.file.is_some() || self.doc.has_own_frame()) {
+                self.offer_frame();
             }
         } else if open && !cancel {
             self.title_edit = Some(info);
         }
     }
 
-    /// Schreibt die vorhandene Kundendatei neu oder legt eine im Ordner der Zeichnung an.
-    fn write_customer(&mut self, found: Option<&Path>, drawing: Option<&Path>, info: &TitleInfo) {
-        let name = self.prefs.customer_file.trim();
-        let Some(path) = found.map(Path::to_path_buf).or_else(|| Some(drawing?.parent()?.join(name)).filter(|_| !name.is_empty())) else { return };
-        if path.exists() {
-            let answer = rfd::MessageDialog::new()
-                .set_title("Kundendatei")
-                .set_description(format!("{} überschreiben?", path.display()))
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .show();
-            if answer != rfd::MessageDialogResult::Yes {
-                return;
-            }
+    /// Angaben in die Zeichnung übernehmen; geänderte Kundendaten gehen zugleich in die Kundendatei.
+    pub fn apply_info(&mut self, info: TitleInfo) {
+        if info == self.doc.info {
+            return;
         }
-        let c = frame::Customer { name: info.kunde.clone(), strasse: info.strasse.clone(), ort: info.ort.clone(), auftrag: info.auftrag.clone() };
-        self.msg = match std::fs::write(&path, c.text()) {
+        let customer = |i: &TitleInfo| [i.kunde.clone(), i.strasse.clone(), i.ort.clone(), i.auftrag.clone()];
+        let changed = customer(&info) != customer(&self.doc.info);
+        self.push_undo();
+        self.doc.info = info;
+        if changed {
+            self.write_customer();
+        }
+    }
+
+    /// Schreibt die Kundendatei: die vorhandene, sonst eine neue im Ordner der Zeichnung.
+    pub fn write_customer(&mut self) {
+        let Some(drawing) = self.file.clone().or_else(|| self.source.clone()) else { return };
+        let name = self.prefs.customer_file.trim();
+        let new = drawing.parent().filter(|_| !name.is_empty()).filter(|dir| *dir != Path::new(self.prefs.drawing_dir.trim()));
+        let Some(path) = frame::find_customer_file(&drawing, &self.prefs).or_else(|| new.map(|d| d.join(name))) else { return };
+        let old = std::fs::read(&path).map(|b| crate::dxf::decode_text(&b)).unwrap_or_default();
+        let i = &self.doc.info;
+        let c = frame::Customer { name: i.kunde.clone(), strasse: i.strasse.clone(), ort: i.ort.clone(), auftrag: i.auftrag.clone() };
+        self.msg = match std::fs::write(&path, c.text(&old)) {
             Ok(()) => format!("Kundendatei gespeichert: {}", path.display()),
             Err(e) => format!("Kundendatei nicht gespeichert: {e}"),
         };

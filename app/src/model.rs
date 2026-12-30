@@ -70,6 +70,8 @@ pub struct Layer {
     pub color: u8, // AutoCAD colour index 1..255
     pub ltype: LType,
     pub visible: bool,
+    /// enthält einen übernommenen Zeichnungsrahmen: ersetzt den automatischen und wandert mit dem Blatt
+    pub frame: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -456,6 +458,8 @@ pub struct Ent {
     pub layer: usize,
     pub color: Option<u8>,
     pub kind: Kind,
+    /// eigene Strichbreite in mm auf dem Papier (übernommener Rahmen)
+    pub width: Option<f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -468,15 +472,17 @@ pub struct Drawing {
     /// linke untere Blattecke in Zeichnungskoordinaten
     pub origin: V,
     pub info: TitleInfo,
+    /// Beschriftungsfeld an oder aus; `None` = Vorgabe aus den Einstellungen
+    pub block: Option<bool>,
 }
 
 impl Default for Drawing {
     fn default() -> Self {
         Drawing {
             layers: vec![
-                Layer { name: "0".into(), color: 7, ltype: LType::Solid, visible: true },
-                Layer { name: "Bemassung".into(), color: 3, ltype: LType::Solid, visible: true },
-                Layer { name: "Mittellinien".into(), color: 1, ltype: LType::Center, visible: true },
+                Layer { name: "0".into(), color: 7, ltype: LType::Solid, visible: true, frame: false },
+                Layer { name: "Bemassung".into(), color: 3, ltype: LType::Solid, visible: true, frame: false },
+                Layer { name: "Mittellinien".into(), color: 1, ltype: LType::Center, visible: true, frame: false },
             ],
             ents: vec![],
             cur_layer: 0,
@@ -484,6 +490,7 @@ impl Default for Drawing {
             sheet: Sheet::default(),
             origin: v(0.0, 0.0),
             info: TitleInfo::default(),
+            block: None,
         }
     }
 }
@@ -493,7 +500,7 @@ impl Drawing {
         if let Some(i) = self.layers.iter().position(|l| l.name.eq_ignore_ascii_case(name)) {
             return i;
         }
-        self.layers.push(Layer { name: name.to_string(), color: 7, ltype: LType::Solid, visible: true });
+        self.layers.push(Layer { name: name.to_string(), color: 7, ltype: LType::Solid, visible: true, frame: false });
         self.layers.len() - 1
     }
 

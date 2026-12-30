@@ -336,7 +336,7 @@ impl App {
                     };
                     if let Some(k) = nk {
                         self.push_undo();
-                        self.doc.ents.push(Ent { layer: e.layer, color: e.color, kind: k });
+                        self.doc.ents.push(Ent { layer: e.layer, color: e.color, kind: k, width: e.width });
                     }
                     self.picked = None;
                 } else if let Some(i) = self.pick(p, tol) {
@@ -390,12 +390,12 @@ impl App {
                 match newk {
                     Some(ks) => {
                         self.push_undo();
-                        let (layer, color) = (self.doc.ents[ti].layer, self.doc.ents[ti].color);
+                        let (layer, color, width) = (self.doc.ents[ti].layer, self.doc.ents[ti].color, self.doc.ents[ti].width);
                         self.doc.ents.remove(ti);
                         // keep the index of the boundary valid
                         let new_bi = if bi > ti { bi - 1 } else { bi };
                         for k in ks {
-                            self.doc.ents.push(Ent { layer, color, kind: k });
+                            self.doc.ents.push(Ent { layer, color, kind: k, width });
                         }
                         self.boundary = Some(new_bi);
                     }
@@ -504,7 +504,7 @@ mod tests {
     use super::*;
 
     fn line(a: V, b: V) -> Ent {
-        Ent { layer: 0, color: None, kind: Kind::Line { a, b } }
+        Ent { layer: 0, color: None, width: None, kind: Kind::Line { a, b } }
     }
 
     fn app4() -> App {

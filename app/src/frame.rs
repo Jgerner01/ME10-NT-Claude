@@ -27,13 +27,32 @@ pub fn inner(sheet: Sheet, set: &Settings) -> (V, V) {
 }
 
 /// Fläche des Beschriftungsfeldes samt Fußzeilen
-pub fn block(sheet: Sheet, set: &Settings) -> Option<(V, V)> {
-    if !set.block_on {
+pub fn block(doc: &Drawing, set: &Settings) -> Option<(V, V)> {
+    let sheet = doc.sheet;
+    if !doc.block.unwrap_or(set.block_on) {
         return None;
     }
     let (a, b) = inner(sheet, set);
     let width = set.block_width.min(b.x - a.x).max(20.0);
     Some((v(b.x - width, a.y), v(b.x, a.y + 3.0 * set.row_height + 2.0 * set.foot_height)))
+}
+
+/// Felder, in die man auf der Zeichenfläche klicken kann
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Field {
+    Customer,
+    Title,
+    Author,
+}
+
+/// Flächen dieser Felder (mm auf dem Blatt)
+pub fn fields(doc: &Drawing, set: &Settings) -> Vec<(Field, V, V)> {
+    let Some((lo, hi)) = block(doc, set).filter(|_| set.frame_on) else { return vec![] };
+    let col = |x: f64| lo.x + x / 180.0 * (hi.x - lo.x);
+    let r = set.row_height;
+    [(Field::Customer, 0.0, 80.0, 1.0), (Field::Title, 80.0, 180.0, 1.0), (Field::Author, 0.0, 40.0, 2.0)]
+        .map(|(f, x0, x1, row)| (f, v(col(x0), hi.y - row * r), v(col(x1), hi.y - (row - 1.0) * r)))
+        .to_vec()
 }
 
 /// Kürzt am Ende (`front = false`) oder am Anfang, bis die Zeile in die Breite passt.
@@ -78,7 +97,7 @@ pub fn layout(doc: &Drawing, set: &Settings, font: &Font, file: Option<&Path>) -
     for i in 0..4 {
         line(&mut out, corners[i], corners[(i + 1) % 4], set.frame_width);
     }
-    let Some((lo, hi)) = block(doc.sheet, set) else { return out };
+    let Some((lo, hi)) = block(doc, set) else { return out };
     let (bw, r, f) = (hi.x - lo.x, set.row_height, set.foot_height);
     let col = |x: f64| lo.x + x / 180.0 * bw;
     line(&mut out, v(lo.x, lo.y), v(lo.x, hi.y), set.frame_width);
@@ -141,18 +160,26 @@ pub fn layout(doc: &Drawing, set: &Settings, font: &Font, file: Option<&Path>) -
     out
 }
 
+/// Der automatisch gezeigte Rahmen; entfällt, sobald er in die Zeichnung übernommen wurde.
+pub fn auto_layout(doc: &Drawing, set: &Settings, font: &Font, file: Option<&Path>) -> Vec<Prim> {
+    if doc.has_own_frame() {
+        return vec![];
+    }
+    layout(doc, set, font, file)
+}
+
 /// Legt das Blatt so, dass die Zeichnung mittig im freien Bereich über dem Beschriftungsfeld liegt.
 pub fn center(doc: &mut Drawing, set: &Settings) {
-    let Some((lo, hi)) = doc.extents() else { return doc.origin = v(0.0, 0.0) };
+    let Some((lo, hi)) = doc.content().extents() else { return doc.move_sheet(v(0.0, 0.0), 1.0) };
     let n = doc.style.scale;
     let (mut a, b) = inner(doc.sheet, set);
-    if let Some((_, top)) = block(doc.sheet, set).filter(|_| set.frame_on) {
+    if let Some((_, top)) = block(doc, set).filter(|_| set.frame_on) {
         // nur wenn die Zeichnung über das Feld passt, sonst die ganze Fläche nutzen
         if hi.y - lo.y <= (b.y - top.y) * n {
             a.y = top.y;
         }
     }
-    doc.origin = lo.mid(hi) - a.mid(b) * n;
+    doc.move_sheet(lo.mid(hi) - a.mid(b) * n, 1.0);
 }
 
 /// Liegt alles innerhalb des Rahmens?
@@ -161,16 +188,16 @@ pub fn inside_frame(doc: &Drawing, set: &Settings) -> bool {
     let n = doc.style.scale;
     let (a, b) = (doc.origin + a * n, doc.origin + b * n);
     let tol = 1e-6 * n;
-    doc.extents().is_none_or(|(lo, hi)| lo.x >= a.x - tol && lo.y >= a.y - tol && hi.x <= b.x + tol && hi.y <= b.y + tol)
+    doc.content().extents().is_none_or(|(lo, hi)| lo.x >= a.x - tol && lo.y >= a.y - tol && hi.x <= b.x + tol && hi.y <= b.y + tol)
 }
 
 /// Ragt ein Element in das Beschriftungsfeld?
 pub fn hits_block(doc: &Drawing, set: &Settings) -> bool {
-    let Some((a, b)) = block(doc.sheet, set).filter(|_| set.frame_on) else { return false };
+    let Some((a, b)) = block(doc, set).filter(|_| set.frame_on) else { return false };
     let n = doc.style.scale;
     let (a, b) = (doc.origin + a * n, doc.origin + b * n);
     let mut one = Drawing { ents: vec![], ..doc.clone() };
-    doc.ents.iter().any(|e| {
+    doc.ents.iter().filter(|e| !doc.is_frame(e)).any(|e| {
         one.ents.clear();
         one.ents.push(e.clone());
         one.extents().is_some_and(|(lo, hi)| lo.x < b.x && hi.x > a.x && lo.y < b.y && hi.y > a.y)
@@ -204,8 +231,29 @@ impl Customer {
         c
     }
 
-    pub fn text(&self) -> String {
-        format!("Name: {}\r\nStrasse: {}\r\nOrt: {}\r\nAuftrag: {}\r\n", self.name, self.strasse, self.ort, self.auftrag)
+    /// Inhalt der Kundendatei; unbekannte Zeilen aus `old` bleiben erhalten.
+    pub fn text(&self, old: &str) -> String {
+        let mut rest = vec![("Name", &self.name), ("Strasse", &self.strasse), ("Ort", &self.ort), ("Auftrag", &self.auftrag)];
+        let mut out = String::new();
+        for line in old.trim_start_matches('\u{feff}').lines() {
+            let key = line.split_once(':').map(|(k, _)| k.trim().to_lowercase());
+            let key = match key.as_deref() {
+                Some("kunde") => Some("name"),
+                Some("straße") => Some("strasse"),
+                k => k,
+            };
+            match rest.iter().position(|(k, _)| key == Some(&k.to_lowercase())) {
+                Some(i) => {
+                    let (k, value) = rest.remove(i);
+                    out += &format!("{k}: {value}\r\n");
+                }
+                None => out += &format!("{line}\r\n"),
+            }
+        }
+        for (k, value) in rest {
+            out += &format!("{k}: {value}\r\n");
+        }
+        out
     }
 }
 
@@ -249,7 +297,7 @@ mod tests {
         let prims = layout(&d, &set, &Font::default(), None);
         let Prim::Line { a, width, .. } = &prims[0] else { panic!() };
         assert_eq!((*a, *width), (v(15.0, 10.0), 0.7));
-        let (lo, hi) = block(d.sheet, &set).unwrap();
+        let (lo, hi) = block(&d, &set).unwrap();
         assert!(lo.x >= 15.0 && hi.x == 200.0 && hi.y - lo.y == 40.0);
     }
 
@@ -260,7 +308,7 @@ mod tests {
         let mut d = Drawing::default();
         d.info.kunde = "Sehr langer Kundenname ".repeat(20);
         let file = PathBuf::from(format!("C:\\{}\\Schrank.dxf", "Ordner\\".repeat(40)));
-        let (lo, hi) = block(d.sheet, &set).unwrap();
+        let (lo, hi) = block(&d, &set).unwrap();
         let mut path = String::new();
         for p in layout(&d, &set, &font, Some(&file)) {
             if let Prim::Text { p, h, s, align } = p {
@@ -281,7 +329,7 @@ mod tests {
         let set = Settings::default();
         let mut d = Drawing::default();
         d.style.scale = 10.0;
-        d.ents.push(Ent { layer: 0, color: None, kind: Kind::Line { a: v(0.0, 0.0), b: v(800.0, 600.0) } });
+        d.ents.push(Ent { width: None, layer: 0, color: None, kind: Kind::Line { a: v(0.0, 0.0), b: v(800.0, 600.0) } });
         center(&mut d, &set);
         assert!(inside_frame(&d, &set) && !hits_block(&d, &set));
         d.origin = d.origin - v(0.0, 800.0);
@@ -293,7 +341,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("me10-kunde-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Muster/Kueche")).unwrap();
         let c = Customer { name: "Familie Müller".into(), ort: "Berching".into(), ..Default::default() };
-        std::fs::write(dir.join("Muster/kunde.txt"), c.text()).unwrap();
+        std::fs::write(dir.join("Muster/kunde.txt"), c.text("")).unwrap();
+        assert_eq!(c.text("Telefon: 1\nName: alt"), "Telefon: 1\r\nName: Familie Müller\r\nStrasse: \r\nOrt: Berching\r\nAuftrag: \r\n");
         std::fs::write(dir.join("kunde.txt"), "Name: falsch").unwrap();
         let set = Settings { drawing_dir: dir.display().to_string(), ..Settings::default() };
         let found = find_customer_file(&dir.join("Muster").join("Kueche").join("a.dxf"), &set).unwrap();

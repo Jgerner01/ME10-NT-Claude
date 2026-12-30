@@ -111,7 +111,7 @@ impl App {
         let n = self.doc.style.scale;
         let at = |p: V| self.doc.origin + p * n;
         let color = Color32::from_gray(185);
-        for prim in frame::layout(&self.doc, &self.prefs, &self.font, self.file.as_deref()) {
+        for prim in frame::auto_layout(&self.doc, &self.prefs, &self.font, self.file.as_deref()) {
             match prim {
                 Prim::Line { a, b, width } => {
                     let px = ((width * n * self.view.s) as f32).max(1.0);
@@ -132,7 +132,13 @@ impl App {
         }
         if resp.dragged_by(egui::PointerButton::Primary) {
             let d = resp.drag_delta();
-            self.doc.origin = self.doc.origin + v(d.x as f64 / self.view.s, -(d.y as f64) / self.view.s);
+            let origin = self.doc.origin + v(d.x as f64 / self.view.s, -(d.y as f64) / self.view.s);
+            self.doc.move_sheet(origin, 1.0);
+        }
+        if resp.clicked_by(egui::PointerButton::Primary) {
+            // linke untere Blattecke auf den (gefangenen) Punkt setzen
+            self.push_undo();
+            self.doc.move_sheet(self.cursor, 1.0);
         }
         if resp.clicked_by(egui::PointerButton::Secondary) || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.move_sheet = false;
@@ -253,7 +259,7 @@ impl App {
         let prev_col = Color32::from_rgb(255, 255, 120);
         let tool = self.tool;
         let mut pp = self.pts.clone();
-        let tmp = |k: Kind| Ent { layer: 0, color: None, kind: k };
+        let tmp = |k: Kind| Ent { width: None, layer: 0, color: None, kind: k };
         let solid = LType::Solid;
         if matches!(tool, Tool::Poly | Tool::Hatch) && !pp.is_empty() {
             let mut path = pp.clone();
@@ -316,7 +322,9 @@ impl App {
 
         if resp.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            if scroll != 0.0 {
+            if self.held.is_some() {
+                self.scale_held(ui);
+            } else if scroll != 0.0 {
                 if let Some(h) = resp.hover_pos() {
                     let before = self.view.s2w(rect, h);
                     self.zoom_by((scroll as f64 * 0.002).exp());
@@ -331,6 +339,7 @@ impl App {
         }
         if let Some(h) = resp.hover_pos() {
             let raw = self.view.s2w(rect, h);
+            self.raw_cursor = raw;
             self.compute_cursor(raw);
         }
 
@@ -348,16 +357,33 @@ impl App {
             None
         };
         for (i, e) in self.doc.ents.iter().enumerate() {
+            if self.held.as_ref().is_some_and(|h| h.index == i) {
+                continue;
+            }
             if !self.doc.layers[e.layer.min(self.doc.layers.len() - 1)].visible {
                 continue;
             }
             let (mut col, lt) = self.ent_color(e);
-            let mut w = 1.0;
+            let mut w = e.width.map_or(1.0, |w| ((w * self.doc.style.scale * self.view.s) as f32).max(1.0));
             if Some(i) == self.picked || Some(i) == hover_pick || Some(i) == self.boundary || self.sel.contains(&i) {
                 col = Color32::from_rgb(255, 160, 40);
-                w = 2.0;
+                w = w.max(2.0);
             }
             self.draw_ent(&painter, rect, e, col, lt, w);
+        }
+
+        if let Some(held) = &self.held {
+            if let Kind::Text { h, rot, s, .. } = &held.kind {
+                self.draw_text(&painter, rect, self.cursor, *h, *rot, s, Align::Left, Color32::from_rgb(255, 160, 40));
+            }
+        }
+
+        // anklickbare Felder des Beschriftungsfeldes hervorheben
+        let field = resp.hover_pos().and_then(|h| self.field_at(self.view.s2w(rect, h)));
+        if let Some((_, a, b)) = field {
+            let r = Rect::from_two_pos(self.view.w2s(rect, a), self.view.w2s(rect, b));
+            painter.rect_stroke(r, 0.0, Stroke::new(1.5, Color32::from_rgb(255, 160, 40)), egui::StrokeKind::Inside);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
         }
 
         if self.tool != Tool::None && resp.hovered() {
@@ -413,7 +439,9 @@ impl App {
             self.win_start = None;
         }
 
-        if resp.clicked_by(egui::PointerButton::Primary) {
+        if let (true, Some((f, ..)), Some(at)) = (resp.clicked_by(egui::PointerButton::Primary), field, resp.interact_pointer_pos()) {
+            self.open_field(f, at);
+        } else if resp.clicked_by(egui::PointerButton::Primary) {
             if let Some(h) = resp.interact_pointer_pos() {
                 let raw = self.view.s2w(rect, h);
                 self.compute_cursor(raw);
@@ -428,7 +456,7 @@ impl App {
                 && (!self.sel.is_empty() || self.sel_done || !self.pts.is_empty() || self.picked.is_some() || self.boundary.is_some())
             {
                 self.finish();
-            } else if !self.pts.is_empty() || self.picked.is_some() || self.dim_circ.is_some() || self.chain.is_some() {
+            } else if self.held.is_some() || !self.pts.is_empty() || self.picked.is_some() || self.dim_circ.is_some() || self.chain.is_some() {
                 self.cancel();
                 self.msg = self.prompt();
             } else {

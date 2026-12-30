@@ -86,3 +86,20 @@ Auftrag: 2026-117
 - Zeichnungsschrift ist `isocpeur.ttf`, falls auf dem PC installiert (sie wird nicht mitgeliefert), sonst die Standardschrift.
 
 Code: `src/frame.rs`, `src/font.rs`, `src/prefs_ui.rs`.
+
+### Rahmen als eigener Layer
+
+Nach dem ersten Speichern und nach Änderungen an der Beschriftung bietet das Programm an, Rahmen und Feld als
+bearbeitbare Linien und Texte auf den Layer `Rahmen` zu übernehmen (auch über *Datei → Rahmen in Layer übernehmen*).
+Ist der Layer schon belegt, stehen *Überschreiben* und *Neuer Layer* zur Wahl. Der übernommene Rahmen ersetzt den
+automatischen, wandert mit dem Blatt und wächst beim Maßstabswechsel mit; seine Angaben ändern sich nicht von selbst.
+Werden seine Elemente gelöscht, erscheint wieder der automatische Rahmen. Code: `src/adopt.rs`.
+
+## Bedienung mit der Maus
+
+- **Beschriftungsfeld:** Das Häkchen in der Statuszeile schaltet es je Zeichnung an und ab. Ohne gewähltes Werkzeug
+  öffnet ein Klick auf *Kunde*, *Benennung* oder *Erstellt* die Eingabe. Kundendaten werden dabei in `kunde.txt`
+  geschrieben (eigene Zeilen darin bleiben erhalten).
+- **Blattlage:** *Blatt verschieben* – ziehen, auf einen Punkt klicken (linke untere Blattecke) oder X/Y eintippen.
+- **Texte:** Mit dem Werkzeug *Text* einen vorhandenen Text anklicken: Er hängt an der Maus, das Mausrad wählt die
+  Höhe (1,8 / 2,5 / 3,5 / 5 / 7 / 10 / 14 / 20 mm, einstellbar), der nächste Klick setzt ihn ab. Code: `src/interact.rs`.
