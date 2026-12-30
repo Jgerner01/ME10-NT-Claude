@@ -147,7 +147,12 @@ impl App {
 
     pub fn draw_ent(&self, painter: &egui::Painter, rect: Rect, e: &Ent, color: Color32, lt: LType, width: f32) {
         match &e.kind {
-            Kind::Line { a, b } => self.draw_path(painter, rect, &[*a, *b], false, lt, color, width),
+            Kind::Line { a, b } => {
+                let (lo, hi) = (self.view.s2w(rect, rect.left_bottom()), self.view.s2w(rect, rect.right_top()));
+                if let Some((a, b)) = crate::helpline::clip(*a, *b, lo, hi) {
+                    self.draw_path(painter, rect, &[a, b], false, lt, color, width);
+                }
+            }
             Kind::Circle { c, r } => {
                 let pts = self.arc_path(*c, *r, 0.0, 0.0);
                 self.draw_path(painter, rect, &pts[..pts.len() - 1], true, lt, color, width);
@@ -210,6 +215,18 @@ impl App {
                     }
                 }
             }
+            // Schnittpunkte mit Hilfslinien und Hilfskreisen
+            let near: Vec<&Ent> = self.doc.ents.iter().filter(|e| self.doc.layers.get(e.layer).is_some_and(|l| l.visible) && e.dist_to(raw) <= tol).collect();
+            for (i, e) in near.iter().enumerate() {
+                for f in near[i + 1..].iter().filter(|f| self.doc.is_help(e) || self.doc.is_help(f)) {
+                    for sp in crate::helpline::crossings(e, f) {
+                        let d = sp.dist(raw);
+                        if d <= tol && best.map_or(true, |b| d <= b.1) {
+                            best = Some((sp, d));
+                        }
+                    }
+                }
+            }
             if let Some((sp, _)) = best {
                 p = sp;
                 self.snap_mark = Some(sp);
@@ -261,7 +278,14 @@ impl App {
         let mut pp = self.pts.clone();
         let tmp = |k: Kind| Ent { width: None, layer: 0, color: None, kind: k };
         let solid = LType::Solid;
-        if matches!(tool, Tool::Poly | Tool::Hatch) && !pp.is_empty() {
+        if tool.is_help() {
+            for k in self.help_kinds(self.cursor) {
+                self.draw_ent(painter, rect, &tmp(k), prev_col, solid, 1.0);
+            }
+            if let (Tool::HelpPar, [a, b]) = (tool, &self.pts[..]) {
+                painter.line_segment([self.view.w2s(rect, *a), self.view.w2s(rect, *b)], Stroke::new(2.0, Color32::from_rgb(255, 160, 40)));
+            }
+        } else if matches!(tool, Tool::Poly | Tool::Hatch) && !pp.is_empty() {
             let mut path = pp.clone();
             path.push(self.cursor);
             self.draw_path(painter, rect, &path, tool == Tool::Hatch, solid, prev_col, 1.0);

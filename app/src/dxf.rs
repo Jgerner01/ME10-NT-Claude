@@ -115,6 +115,9 @@ fn write_info(w: &mut W, doc: &Drawing) {
     for l in doc.layers.iter().filter(|l| l.frame) {
         put("rahmenlayer", aci_name_ok(&l.name));
     }
+    for l in doc.layers.iter().filter(|l| l.help) {
+        put("hilfslayer", aci_name_ok(&l.name));
+    }
     for (key, val) in doc.info.clone().texts() {
         put(key, val.clone());
     }
@@ -800,7 +803,7 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
     if prs.is_empty() {
         return Err("Keine DXF-Daten gefunden".into());
     }
-    let mut doc = Drawing { layers: vec![Layer { name: "0".into(), color: 7, ltype: LType::Solid, visible: true, frame: false }], ents: vec![], cur_layer: 0, style: DimStyle::default(), sheet: Sheet::default(), origin: v(f64::NAN, f64::NAN), info: TitleInfo::default(), block: None };
+    let mut doc = Drawing { layers: vec![Layer { name: "0".into(), color: 7, ltype: LType::Solid, visible: true, frame: false, help: false }], ents: vec![], cur_layer: 0, style: DimStyle::default(), sheet: Sheet::default(), origin: v(f64::NAN, f64::NAN), info: TitleInfo::default(), block: None };
     for p in prs.iter().filter(|p| p.0 == 999) {
         read_info(&mut doc, &p.1);
     }
@@ -871,7 +874,7 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
                 }
                 in_layer = p.1 == "LAYER";
                 if in_layer {
-                    cur_l = Some(Layer { name: String::new(), color: 7, ltype: LType::Solid, visible: true, frame: false });
+                    cur_l = Some(Layer { name: String::new(), color: 7, ltype: LType::Solid, visible: true, frame: false, help: false });
                 }
             } else if in_layer {
                 if let Some(l) = cur_l.as_mut() {
@@ -953,6 +956,11 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
     for name in prs.iter().filter(|p| p.0 == 999).filter_map(|p| p.1.strip_prefix("ME10NT:rahmenlayer=")) {
         if let Some(l) = doc.layers.iter_mut().find(|l| l.name == name) {
             l.frame = true;
+        }
+    }
+    for name in prs.iter().filter(|p| p.0 == 999).filter_map(|p| p.1.strip_prefix("ME10NT:hilfslayer=")) {
+        if let Some(l) = doc.layers.iter_mut().find(|l| l.name == name) {
+            l.help = true;
         }
     }
     Ok(doc)

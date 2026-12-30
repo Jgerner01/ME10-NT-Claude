@@ -25,6 +25,7 @@ pub enum Act {
     Settings,
     TitleData,
     AdoptFrame,
+    HelpClear,
     Undo,
     Cancel,
     Confirm,
@@ -169,6 +170,18 @@ pub fn sub_menu(id: MenuId) -> (&'static str, Vec<Row>) {
                 Two(c("Größe", Opt, Act::Ask(Input::TextSize)), E),
             ],
         ),
+        MenuId::Hilf => (
+            "HILFSLINIEN",
+            vec![
+                Gap,
+                Two(c("KREUZ", Cmd, t(Tool::HelpCross)), E),
+                Two(c("Waagerecht", Opt, t(Tool::HelpH)), c("Senkrecht", Opt, t(Tool::HelpV))),
+                Two(c("Winkel", Opt, t(Tool::HelpAngle)), c("2 Punkte", Opt, t(Tool::Help2P))),
+                Two(c("Parallel", Opt, t(Tool::HelpPar)), c("Kreis", Opt, t(Tool::HelpCircle))),
+                Gap,
+                Two(c("ALLE LÖSCH", Red, Act::HelpClear), E),
+            ],
+        ),
         MenuId::Datei => (
             "DATEI 1",
             vec![
@@ -211,7 +224,7 @@ pub fn main_menu() -> Vec<Cell> {
         c("TEXT", Head, Act::Menu(MenuId::Text)),
         c("DATEI", Head, Act::Menu(MenuId::Datei)),
         c("ÄNDERN", Head, Act::Menu(MenuId::Aendern)),
-        E,
+        c("HILFSLIN", Head, Act::Menu(MenuId::Hilf)),
         c("ENDE", Blue, Act::Confirm),
         c("ALLES", Blue, Act::All),
         c("BESTÄTIGEN", Blue, Act::Confirm),
@@ -309,6 +322,7 @@ impl App {
             Act::Settings => self.open_settings(crate::prefs_ui::Tab::Dim),
             Act::TitleData => self.open_title(),
             Act::AdoptFrame => self.adopt_offer = true,
+            Act::HelpClear => self.clear_help(),
             Act::Undo => self.do_undo(),
             Act::Cancel => {
                 self.cancel();
@@ -318,7 +332,7 @@ impl App {
             }
             Act::Confirm => self.finish(),
             Act::All => {
-                self.sel = (0..self.doc.ents.len()).filter(|i| self.doc.layers[self.doc.ents[*i].layer.min(self.doc.layers.len() - 1)].visible).collect();
+                self.sel = (0..self.doc.ents.len()).filter(|i| self.doc.layers[self.doc.ents[*i].layer.min(self.doc.layers.len() - 1)].visible && !self.doc.is_help(&self.doc.ents[*i])).collect();
                 self.msg = format!("{} Element(e) gewählt", self.sel.len());
             }
             Act::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),

@@ -40,7 +40,8 @@ pub struct Settings {
     pub block_on: bool,
     pub block_width: f64,
     pub row_height: f64,
-    pub foot_height: f64,
+    /// Abstand der Zeilen unter der Rahmenlinie
+    pub foot_gap: f64,
     pub block_line: f64,
     pub label_h: f64,
     pub value_h: f64,
@@ -71,6 +72,10 @@ pub struct Settings {
     pub hatch_dist: f64,
     /// genormte Schrifthöhen nach DIN EN ISO 3098, mit „;“ getrennt
     pub text_sizes: String,
+    /// Hilfslinien: Layername, AutoCAD-Farbnummer und Strichart (DXF-Name)
+    pub help_layer: String,
+    pub help_color: u8,
+    pub help_ltype: String,
 
     /// bis Version 0.1.3: A3 statt A4
     #[serde(skip_serializing)]
@@ -101,7 +106,7 @@ impl Default for Settings {
             block_on: true,
             block_width: 180.0,
             row_height: 10.0,
-            foot_height: 5.0,
+            foot_gap: 1.0,
             block_line: 0.35,
             label_h: 1.8,
             value_h: 3.5,
@@ -125,6 +130,9 @@ impl Default for Settings {
             hatch_angle: 45.0,
             hatch_dist: 2.0,
             text_sizes: "1.8; 2.5; 3.5; 5; 7; 10; 14; 20".into(),
+            help_layer: "Hilfslinien".into(),
+            help_color: 6,
+            help_ltype: "DASHED".into(),
             default_a3: false,
         }
     }

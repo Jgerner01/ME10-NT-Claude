@@ -69,6 +69,13 @@ pub enum Tool {
     LineNorm,
     HatchAuto,
     ZoomWin,
+    HelpH,
+    HelpV,
+    HelpCross,
+    HelpAngle,
+    Help2P,
+    HelpPar,
+    HelpCircle,
 }
 
 /// Which of the right-hand menus is shown (ME10 style: main menu column + sub menu column).
@@ -80,6 +87,7 @@ pub enum MenuId {
     Text,
     Datei,
     Aendern,
+    Hilf,
 }
 
 /// A value that is asked for in the input line.
@@ -130,6 +138,13 @@ impl Tool {
             Tool::LineNorm => "Linie lotrecht",
             Tool::HatchAuto => "Schraffur auto",
             Tool::ZoomWin => "Zoom Fenster",
+            Tool::HelpH => "Hilfslinie waagerecht",
+            Tool::HelpV => "Hilfslinie senkrecht",
+            Tool::HelpCross => "Hilfslinienkreuz",
+            Tool::HelpAngle => "Hilfslinie Winkel",
+            Tool::Help2P => "Hilfslinie 2 Punkte",
+            Tool::HelpPar => "Hilfsparallele",
+            Tool::HelpCircle => "Hilfskreis",
         }
     }
     /// tools that pick one single element
@@ -225,6 +240,8 @@ pub struct App {
     pub adopt_offer: bool,
     pub held: Option<crate::interact::Held>,
     /// angesammelte Rasterungen des Mausrads
+    /// Richtung der Hilfslinie „Winkel“ in Grad
+    pub help_angle: f64,
     pub wheel: f32,
     /// Mausposition ohne Fang
     pub raw_cursor: V,
@@ -313,6 +330,7 @@ impl App {
             title_asked: false,
             adopt_offer: false,
             held: None,
+            help_angle: 45.0,
             wheel: 0.0,
             raw_cursor: v(0.0, 0.0),
             field_edit: None,
@@ -433,6 +451,7 @@ impl App {
             Tool::DimChain => if self.chain.is_some() { "Maßkette: nächsten Punkt wählen (Ende mit rechter Maustaste)".into() } else { ["Maßkette: ersten Punkt wählen", "Maßkette: zweiten Punkt wählen", "Maßkette: Lage der Maßlinie wählen"][n.min(2)].into() },
             Tool::DimRad | Tool::DimDia => if self.dim_circ.is_none() { "Bemaßung: Kreis oder Bogen anklicken".into() } else { "Bemaßung: Lage des Maßtextes wählen".into() },
             Tool::DimAng => ["Winkel: Scheitelpunkt", "Winkel: Punkt auf dem ersten Schenkel", "Winkel: Punkt auf dem zweiten Schenkel", "Winkel: Lage des Maßbogens"][n.min(3)].into(),
+            t if t.is_help() => self.help_prompt(),
             _ => self.modify_prompt(),
         }
     }
@@ -532,6 +551,11 @@ impl App {
 
     pub fn on_click(&mut self, p: V) {
         let tol = 8.0 / self.view.s;
+        if self.tool.is_help() {
+            self.help_click(p);
+            self.msg = self.prompt();
+            return;
+        }
         if self.tool == Tool::Text && self.text_click(p) {
             self.msg = self.prompt();
             return;
@@ -560,6 +584,7 @@ impl App {
     pub fn on_point(&mut self, p: V) {
         match self.tool {
             Tool::None => {}
+            t if t.is_help() => self.help_click(p),
             Tool::Line => {
                 self.pts.push(p);
                 if self.pts.len() >= 2 {
@@ -756,6 +781,13 @@ impl App {
             "SK" | "SKALIEREN" | "SCALE" => Some(Tool::Scale),
             "ST" | "STRECKEN" | "STRETCH" => Some(Tool::Stretch),
             "PA" | "PARALLEL" | "OFFSET" => Some(Tool::Offset),
+            "HL" | "HILFSLINIE" => Some(Tool::HelpCross),
+            "HW" => Some(Tool::HelpH),
+            "HS" => Some(Tool::HelpV),
+            "HA" => Some(Tool::HelpAngle),
+            "H2" => Some(Tool::Help2P),
+            "HP" => Some(Tool::HelpPar),
+            "HK" => Some(Tool::HelpCircle),
             "STUTZEN" | "TRIM" => Some(Tool::Trim),
             "VERLAENGERN" | "VERLÄNGERN" | "EXTEND" => Some(Tool::Extend),
             _ => None,
@@ -795,6 +827,10 @@ impl App {
     }
 
     pub fn on_number(&mut self, x: f64) {
+        if self.help_number(x) {
+            self.msg = self.prompt();
+            return;
+        }
         if self.modify_number(x) {
             self.msg = self.prompt();
             return;

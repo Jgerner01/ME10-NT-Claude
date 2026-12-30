@@ -5,7 +5,7 @@
 
 use crate::app::App;
 use crate::font::{self, Font};
-use crate::model::{ArrowMode, Format, TitleInfo};
+use crate::model::{ArrowMode, Format, LType, TitleInfo};
 use crate::{frame, scale, settings, versions};
 use eframe::egui::{self, Color32, DragValue, FontFamily, Ui};
 use std::path::Path;
@@ -135,6 +135,26 @@ impl App {
                     ui.add_space(4.0);
                     ui.checkbox(&mut edit.load_last, "Zuletzt benutzte Zeichnung beim Start laden");
                     egui::Grid::new("general").num_columns(2).show(ui, |ui| number(ui, "Rasterweite (mm in der Zeichnung)", &mut edit.grid_step, 0.1..=1000.0));
+                    ui.separator();
+                    ui.strong("Hilfslinien");
+                    egui::Grid::new("help").num_columns(2).show(ui, |ui| {
+                        text(ui, "Layer", &mut edit.help_layer);
+                        ui.label("Farbe");
+                        let color = crate::app::BASIC_COLORS.iter().find(|c| c.0 == edit.help_color).map_or("Farbe", |c| c.1);
+                        egui::ComboBox::from_id_salt("help_color").selected_text(color).show_ui(ui, |ui| {
+                            for (n, s) in crate::app::BASIC_COLORS {
+                                ui.selectable_value(&mut edit.help_color, n, s);
+                            }
+                        });
+                        ui.end_row();
+                        ui.label("Strichart");
+                        egui::ComboBox::from_id_salt("help_ltype").selected_text(LType::from_dxf(&edit.help_ltype).label()).show_ui(ui, |ui| {
+                            for lt in LType::ALL {
+                                ui.selectable_value(&mut edit.help_ltype, lt.dxf_name().to_string(), lt.label());
+                            }
+                        });
+                        ui.end_row();
+                    });
                 }
                 Tab::Sheet => {
                     ui.strong("Neue Zeichnungen");
@@ -199,7 +219,7 @@ impl App {
                     egui::Grid::new("block_size").num_columns(2).show(ui, |ui| {
                         number(ui, "Breite (mm)", &mut edit.block_width, 100.0..=400.0);
                         number(ui, "Zeilenhöhe (mm)", &mut edit.row_height, 7.0..=30.0);
-                        number(ui, "Höhe Copyright- und Pfadzeile (mm)", &mut edit.foot_height, 3.0..=15.0);
+                        number(ui, "Abstand der Zeilen unter dem Rahmen (mm)", &mut edit.foot_gap, 0.0..=5.0);
                         number(ui, "Strichstärke innen (mm)", &mut edit.block_line, 0.05..=2.0);
                         number(ui, "Schrifthöhe Überschriften (mm)", &mut edit.label_h, 1.0..=5.0);
                         number(ui, "Schrifthöhe Angaben (mm)", &mut edit.value_h, 1.5..=10.0);
@@ -279,6 +299,7 @@ impl App {
                 (self.hatch_angle, self.hatch_dist) = (edit.hatch_angle, edit.hatch_dist);
             }
             self.prefs = edit.clone();
+            self.restyle_help();
             self.load_font();
             if let Some(file) = &self.prefs_file {
                 let result = settings::update(file, |s| {

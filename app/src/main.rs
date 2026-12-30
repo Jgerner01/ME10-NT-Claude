@@ -4,6 +4,7 @@
 mod app;
 mod adopt;
 mod interact;
+mod helpline;
 mod dxf;
 mod geom;
 mod mi;

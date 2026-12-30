@@ -77,7 +77,7 @@ impl App {
         let crossing = b.x < a.x || self.tool == Tool::Stretch;
         let mut found = vec![];
         for (i, e) in self.doc.ents.iter().enumerate() {
-            if self.visible(e) && e.in_window(lo, hi, crossing) {
+            if self.visible(e) && !self.doc.is_help(e) && e.in_window(lo, hi, crossing) {
                 found.push(i);
             }
         }

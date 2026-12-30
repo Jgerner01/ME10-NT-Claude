@@ -26,7 +26,7 @@ pub fn inner(sheet: Sheet, set: &Settings) -> (V, V) {
     (v(set.margin_left, set.margin_bottom), v(w - set.margin_right, h - set.margin_top))
 }
 
-/// Fläche des Beschriftungsfeldes samt Fußzeilen
+/// Fläche des Beschriftungsfeldes; Copyright und Dateipfad stehen darunter, außerhalb des Rahmens
 pub fn block(doc: &Drawing, set: &Settings) -> Option<(V, V)> {
     let sheet = doc.sheet;
     if !doc.block.unwrap_or(set.block_on) {
@@ -34,7 +34,7 @@ pub fn block(doc: &Drawing, set: &Settings) -> Option<(V, V)> {
     }
     let (a, b) = inner(sheet, set);
     let width = set.block_width.min(b.x - a.x).max(20.0);
-    Some((v(b.x - width, a.y), v(b.x, a.y + 3.0 * set.row_height + 2.0 * set.foot_height)))
+    Some((v(b.x - width, a.y), v(b.x, a.y + 3.0 * set.row_height)))
 }
 
 /// Felder, in die man auf der Zeichenfläche klicken kann
@@ -50,7 +50,7 @@ pub fn fields(doc: &Drawing, set: &Settings) -> Vec<(Field, V, V)> {
     let Some((lo, hi)) = block(doc, set).filter(|_| set.frame_on) else { return vec![] };
     let col = |x: f64| lo.x + x / 180.0 * (hi.x - lo.x);
     let r = set.row_height;
-    [(Field::Customer, 0.0, 80.0, 1.0), (Field::Title, 80.0, 180.0, 1.0), (Field::Author, 0.0, 40.0, 2.0)]
+    [(Field::Customer, 0.0, 90.0, 1.0), (Field::Title, 90.0, 180.0, 1.0), (Field::Author, 0.0, 60.0, 2.0)]
         .map(|(f, x0, x1, row)| (f, v(col(x0), hi.y - row * r), v(col(x1), hi.y - (row - 1.0) * r)))
         .to_vec()
 }
@@ -98,7 +98,7 @@ pub fn layout(doc: &Drawing, set: &Settings, font: &Font, file: Option<&Path>) -
         line(&mut out, corners[i], corners[(i + 1) % 4], set.frame_width);
     }
     let Some((lo, hi)) = block(doc, set) else { return out };
-    let (bw, r, f) = (hi.x - lo.x, set.row_height, set.foot_height);
+    let (bw, r) = (hi.x - lo.x, set.row_height);
     let col = |x: f64| lo.x + x / 180.0 * bw;
     line(&mut out, v(lo.x, lo.y), v(lo.x, hi.y), set.frame_width);
     line(&mut out, v(lo.x, hi.y), v(hi.x, hi.y), set.frame_width);
@@ -107,8 +107,8 @@ pub fn layout(doc: &Drawing, set: &Settings, font: &Font, file: Option<&Path>) -
         line(&mut out, v(lo.x, *y), v(hi.x, *y), set.block_line);
     }
     // Spaltentrenner der beiden oberen Zeilen
-    line(&mut out, v(col(80.0), rows[1]), v(col(80.0), rows[0]), set.block_line);
-    for x in [40.0, 80.0, 120.0, 150.0] {
+    line(&mut out, v(col(90.0), rows[1]), v(col(90.0), rows[0]), set.block_line);
+    for x in [60.0, 90.0, 120.0, 140.0, 163.0] {
         line(&mut out, v(col(x), rows[2]), v(col(x), rows[1]), set.block_line);
     }
 
@@ -130,12 +130,13 @@ pub fn layout(doc: &Drawing, set: &Settings, font: &Font, file: Option<&Path>) -
     let i = &doc.info;
     let customer = [&i.kunde, &i.strasse, &i.ort].iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
     let order = if i.auftrag.trim().is_empty() { String::new() } else { format!("Auftrag {}", i.auftrag.trim()) };
-    cell(&mut out, 0.0, 80.0, rows[1], "Kunde", &order, &customer, set.value_h);
-    cell(&mut out, 80.0, 180.0, rows[1], "Benennung", "", i.benennung.trim(), set.value_h);
+    cell(&mut out, 0.0, 90.0, rows[1], "Kunde", &order, &customer, set.value_h);
+    cell(&mut out, 90.0, 180.0, rows[1], "Benennung", "", i.benennung.trim(), set.value_h);
     let created = if i.created.is_empty() { today() } else { i.created.clone() };
-    cell(&mut out, 0.0, 40.0, rows[2], "Erstellt", i.ersteller.trim(), &created, set.value_h);
-    cell(&mut out, 40.0, 80.0, rows[2], "Geändert", "", &i.changed, set.value_h);
-    cell(&mut out, 80.0, 120.0, rows[2], "Maßstab", "", &scale::label(doc.style.scale), set.value_h);
+    cell(&mut out, 0.0, 60.0, rows[2], "Ersteller", "", i.ersteller.trim(), set.value_h);
+    cell(&mut out, 60.0, 90.0, rows[2], "Erstellt", "", &created, set.value_h);
+    cell(&mut out, 90.0, 120.0, rows[2], "Geändert", "", &i.changed, set.value_h);
+    cell(&mut out, 120.0, 140.0, rows[2], "Maßstab", "", &scale::label(doc.style.scale), set.value_h);
     let format = match doc.sheet.format {
         Format::Custom => {
             let (w, h) = scale::sheet_mm(doc.sheet);
@@ -143,20 +144,22 @@ pub fn layout(doc: &Drawing, set: &Settings, font: &Font, file: Option<&Path>) -
         }
         f => f.label().to_string(),
     };
-    cell(&mut out, 120.0, 150.0, rows[2], "Format", "", &format, set.value_h);
-    cell(&mut out, 150.0, 180.0, rows[2], "Version", "", &i.version.max(1).to_string(), set.value_h);
+    cell(&mut out, 140.0, 163.0, rows[2], "Format", "", &format, set.value_h);
+    cell(&mut out, 163.0, 180.0, rows[2], "Version", "", &i.version.max(1).to_string(), set.value_h);
     let name = file.and_then(|p| p.file_stem()).map_or("(noch nicht gespeichert)".into(), |s| s.to_string_lossy().into_owned());
     cell(&mut out, 0.0, 180.0, rows[3], "Zeichnung", "", &name, set.name_h);
 
     let year = i.changed.rsplit('.').next().filter(|y| y.len() == 4).map_or_else(|| today()[6..].to_string(), str::to_string);
     let width = bw - 3.0;
-    let foot = |out: &mut Vec<Prim>, bottom: f64, h: f64, s: String| {
-        out.push(Prim::Text { p: v(lo.x + 1.5, bottom + (f - h).max(0.0) / 2.0), h, s, align: Align::Left });
+    // beide Zeilen stehen unter der Rahmenlinie im unteren Blattrand
+    let foot = |out: &mut Vec<Prim>, base: f64, h: f64, s: String| {
+        out.push(Prim::Text { p: v(lo.x + 1.5, base), h, s, align: Align::Left });
     };
-    foot(&mut out, lo.y + f, set.copyright_h, truncate(font, &copyright(set, &year), set.copyright_h, width, false));
+    let first = lo.y - set.foot_gap - set.copyright_h;
+    foot(&mut out, first, set.copyright_h, truncate(font, &copyright(set, &year), set.copyright_h, width, false));
     let path_h = set.path_pt * 25.4 / 72.0 * font.cap;
     let path = file.map(|p| p.display().to_string()).unwrap_or_default();
-    foot(&mut out, lo.y, path_h, truncate(font, &path, path_h, width, true));
+    foot(&mut out, first - set.foot_gap - path_h, path_h, truncate(font, &path, path_h, width, true));
     out
 }
 
@@ -298,7 +301,9 @@ mod tests {
         let Prim::Line { a, width, .. } = &prims[0] else { panic!() };
         assert_eq!((*a, *width), (v(15.0, 10.0), 0.7));
         let (lo, hi) = block(&d, &set).unwrap();
-        assert!(lo.x >= 15.0 && hi.x == 200.0 && hi.y - lo.y == 40.0);
+        assert!(lo.x >= 15.0 && hi.x == 200.0 && hi.y - lo.y == 30.0);
+        let below = prims.iter().filter(|p| matches!(p, Prim::Text { p, .. } if p.y < set.margin_bottom && p.y > 2.0)).count();
+        assert_eq!(below, 2, "Copyright und Pfad unter dem Rahmen, noch auf dem Blatt");
     }
 
     #[test]

@@ -106,7 +106,7 @@ pub fn pdf(doc: &Drawing, set: &Settings, font: &Font, file: Option<&Path>) -> V
     page.op("1 J 1 j 0 G 0 g".into());
     for e in &doc.ents {
         let layer = &doc.layers[e.layer.min(doc.layers.len() - 1)];
-        if !layer.visible {
+        if !layer.visible || layer.help {
             continue;
         }
         let pat = layer.ltype.pattern();

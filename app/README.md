@@ -71,7 +71,7 @@ Bei MI-Dateien wird der Maßstab geschätzt. Code: `src/scale.rs`, `src/print.rs
 - Rahmen mit 15 mm Abstand links, sonst 10 mm, Strichstärke 0,7 mm. Er bleibt beim Zeichnen liegen;
   *Blatt verschieben* und *Blatt zentrieren* stehen in der Statuszeile.
 - Beschriftungsfeld rechts unten: Kunde, Benennung, Datum, Ersteller, Maßstab, Format, Version, Zeichnungsname,
-  darunter Copyright-Zeile und vollständiger Dateipfad. Angaben unter *Datei → Beschriftung*.
+  Unter der Rahmenlinie stehen Copyright-Zeile und vollständiger Dateipfad. Angaben unter *Datei → Beschriftung*.
 - Die Kundendaten kommen aus `kunde.txt` im Ordner der Zeichnung oder darüber (bis zum Zeichnungsverzeichnis):
 
 ```
@@ -98,8 +98,16 @@ Werden seine Elemente gelöscht, erscheint wieder der automatische Rahmen. Code:
 ## Bedienung mit der Maus
 
 - **Beschriftungsfeld:** Das Häkchen in der Statuszeile schaltet es je Zeichnung an und ab. Ohne gewähltes Werkzeug
-  öffnet ein Klick auf *Kunde*, *Benennung* oder *Erstellt* die Eingabe. Kundendaten werden dabei in `kunde.txt`
+  öffnet ein Klick auf *Kunde*, *Benennung* oder *Ersteller* die Eingabe. Kundendaten werden dabei in `kunde.txt`
   geschrieben (eigene Zeilen darin bleiben erhalten).
 - **Blattlage:** *Blatt verschieben* – ziehen, auf einen Punkt klicken (linke untere Blattecke) oder X/Y eintippen.
 - **Texte:** Mit dem Werkzeug *Text* einen vorhandenen Text anklicken: Er hängt an der Maus, das Mausrad wählt die
   Höhe (1,8 / 2,5 / 3,5 / 5 / 7 / 10 / 14 / 20 mm, einstellbar), der nächste Klick setzt ihn ab. Code: `src/interact.rs`.
+
+## Hilfslinien
+
+Menü *HILFSLIN*: Kreuz, waagerecht, senkrecht, unter einem Winkel, durch zwei Punkte, parallel zu einer Kante und
+Hilfskreise (Kurzbefehle `HL`, `HW`, `HS`, `HA`, `H2`, `HP`, `HK`). Schnittpunkte lassen sich fangen. Sie liegen auf
+dem Layer „Hilfslinien“, werden nie gedruckt, zählen nicht für Rahmen und Zentrieren und werden von *ALLES* und der
+Fensterauswahl nicht erfasst. Einzeln löschen mit *LÖSCHEN* und Klick, alle mit *ALLE LÖSCH*.
+Farbe, Strichart und Layername: *Einstellungen → Allgemein*. Code: `src/helpline.rs`.
