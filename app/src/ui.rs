@@ -181,6 +181,7 @@ impl App {
                 ui.checkbox(&mut self.show_grid, "Raster anzeigen");
                 ui.checkbox(&mut self.snap_grid, "Auf Raster fangen");
                 ui.checkbox(&mut self.snap_obj, "Objektfang");
+                ui.checkbox(&mut self.snap_line, "Linienfang");
                 ui.checkbox(&mut self.ortho, "Ortho");
             });
             ui.menu_button("Einstellungen", |ui| {
@@ -222,6 +223,7 @@ impl App {
             ui.label(egui::RichText::new(format!("X {:>10.3}  Y {:>10.3}", self.cursor.x, self.cursor.y)).monospace());
             ui.separator();
             ui.checkbox(&mut self.snap_obj, "Fang (F3)");
+            ui.add_enabled(self.snap_obj, egui::Checkbox::new(&mut self.snap_line, "Linienfang"));
             ui.checkbox(&mut self.show_grid, "Raster (F7)");
             ui.checkbox(&mut self.snap_grid, "Rasterfang");
             ui.checkbox(&mut self.ortho, "Ortho (F8)");

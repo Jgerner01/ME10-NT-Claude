@@ -77,6 +77,11 @@ pub struct Settings {
     pub help_color: u8,
     pub help_ltype: String,
 
+    /// Linienfang beim Programmstart eingeschaltet
+    pub line_snap: bool,
+    /// Fangbereich um den Mauszeiger in Bildpunkten
+    pub snap_radius: f64,
+
     /// bis Version 0.1.3: A3 statt A4
     #[serde(skip_serializing)]
     pub default_a3: bool,
@@ -133,6 +138,8 @@ impl Default for Settings {
             help_layer: "Hilfslinien".into(),
             help_color: 6,
             help_ltype: "DASHED".into(),
+            line_snap: true,
+            snap_radius: 10.0,
             default_a3: false,
         }
     }

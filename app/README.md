@@ -104,6 +104,14 @@ Werden seine Elemente gelöscht, erscheint wieder der automatische Rahmen. Code:
 - **Texte:** Mit dem Werkzeug *Text* einen vorhandenen Text anklicken: Er hängt an der Maus, das Mausrad wählt die
   Höhe (1,8 / 2,5 / 3,5 / 5 / 7 / 10 / 14 / 20 mm, einstellbar), der nächste Klick setzt ihn ab. Code: `src/interact.rs`.
 
+## Fang
+
+*Fang (F3)* fängt End-, Mittel- und Schnittpunkte. Der *Linienfang* (Häkchen daneben, Kurzbefehl `LF`) fängt zusätzlich
+jeden Punkt auf Linien, Rechteckseiten und Hilfslinien; ausgezeichnete Punkte haben Vorrang. Ein gelbes Quadrat zeigt
+einen solchen Punkt, ein gelbes Kreuz „irgendwo auf der Linie“. Mit *Ortho* wird dort gefangen, wo die waagerechte oder
+senkrechte Richtung die Linie trifft. Kreise und Bögen fängt der Linienfang nicht. Startzustand und Fangbereich:
+*Einstellungen → Allgemein*.
+
 ## Hilfslinien
 
 Menü *HILFSLIN*: Kreuz, waagerecht, senkrecht, unter einem Winkel, durch zwei Punkte, parallel zu einer Kante und

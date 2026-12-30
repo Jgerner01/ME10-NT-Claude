@@ -55,7 +55,7 @@ pub fn clip(a: V, b: V, lo: V, hi: V) -> Option<(V, V)> {
     (t0 <= t1).then(|| (a + d * t0, a + d * t1))
 }
 
-fn segments(k: &Kind) -> Vec<(V, V)> {
+pub(crate) fn segments(k: &Kind) -> Vec<(V, V)> {
     match k {
         Kind::Line { a, b } => vec![(*a, *b)],
         Kind::Poly { pts, closed } => {
@@ -128,7 +128,11 @@ impl App {
                 _ => vec![],
             },
             Tool::HelpPar => match self.pts[..] {
-                [a, b] => parallel(a, b, p, self.offset_dist).into_iter().collect(),
+                [a, b] => {
+                    // bei festem Abstand zählt nur die Seite: hat der Linienfang den Punkt auf die Kante gezogen, gilt die Maus selbst
+                    let on_edge = self.offset_dist.is_some() && (b - a).perp().dot(p - a).abs() < 1e-6 * a.dist(b);
+                    parallel(a, b, if on_edge { self.raw_cursor } else { p }, self.offset_dist).into_iter().collect()
+                }
                 _ => vec![],
             },
             Tool::HelpCircle => match self.pts.first() {

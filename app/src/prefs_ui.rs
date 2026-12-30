@@ -52,6 +52,7 @@ impl App {
     pub fn apply_prefs(&mut self) {
         self.text_h = self.doc.style.text_size;
         self.grid_step = self.prefs.grid_step.max(0.1);
+        self.snap_line = self.prefs.line_snap;
         self.hatch_angle = self.prefs.hatch_angle;
         self.hatch_dist = self.prefs.hatch_dist.max(0.1);
         self.load_font();
@@ -135,6 +136,10 @@ impl App {
                     ui.add_space(4.0);
                     ui.checkbox(&mut edit.load_last, "Zuletzt benutzte Zeichnung beim Start laden");
                     egui::Grid::new("general").num_columns(2).show(ui, |ui| number(ui, "Rasterweite (mm in der Zeichnung)", &mut edit.grid_step, 0.1..=1000.0));
+                    ui.separator();
+                    ui.strong("Fang");
+                    ui.checkbox(&mut edit.line_snap, "Linienfang: Punkte auf Linien und Rechteckseiten fangen");
+                    egui::Grid::new("snap").num_columns(2).show(ui, |ui| number(ui, "Fangbereich (Bildpunkte)", &mut edit.snap_radius, 2.0..=50.0));
                     ui.separator();
                     ui.strong("Hilfslinien");
                     egui::Grid::new("help").num_columns(2).show(ui, |ui| {
@@ -297,6 +302,9 @@ impl App {
             }
             if (edit.hatch_angle, edit.hatch_dist) != (self.prefs.hatch_angle, self.prefs.hatch_dist) {
                 (self.hatch_angle, self.hatch_dist) = (edit.hatch_angle, edit.hatch_dist);
+            }
+            if edit.line_snap != self.prefs.line_snap {
+                self.snap_line = edit.line_snap;
             }
             self.prefs = edit.clone();
             self.restyle_help();

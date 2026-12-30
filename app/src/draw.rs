@@ -198,10 +198,11 @@ impl App {
         (aci(e.color.unwrap_or(l.color)), l.ltype)
     }
 
-    fn compute_cursor(&mut self, raw: V) {
-        let tol = 10.0 / self.view.s;
+    pub(crate) fn compute_cursor(&mut self, raw: V) {
+        let tol = self.prefs.snap_radius.clamp(2.0, 50.0) / self.view.s;
         let mut p = raw;
         self.snap_mark = None;
+        self.snap_on_line = false;
         if self.snap_obj {
             let mut best: Option<(V, f64)> = None;
             for e in &self.doc.ents {
@@ -215,10 +216,10 @@ impl App {
                     }
                 }
             }
-            // Schnittpunkte mit Hilfslinien und Hilfskreisen
+            // Schnittpunkte: mit Linienfang alle, sonst nur die mit Hilfslinien und Hilfskreisen
             let near: Vec<&Ent> = self.doc.ents.iter().filter(|e| self.doc.layers.get(e.layer).is_some_and(|l| l.visible) && e.dist_to(raw) <= tol).collect();
             for (i, e) in near.iter().enumerate() {
-                for f in near[i + 1..].iter().filter(|f| self.doc.is_help(e) || self.doc.is_help(f)) {
+                for f in near[i + 1..].iter().filter(|f| self.snap_line || self.doc.is_help(e) || self.doc.is_help(f)) {
                     for sp in crate::helpline::crossings(e, f) {
                         let d = sp.dist(raw);
                         if d <= tol && best.map_or(true, |b| d <= b.1) {
@@ -230,6 +231,12 @@ impl App {
             if let Some((sp, _)) = best {
                 p = sp;
                 self.snap_mark = Some(sp);
+            } else if self.snap_line {
+                if let Some(sp) = self.line_snap(raw, tol) {
+                    p = sp;
+                    self.snap_mark = Some(sp);
+                    self.snap_on_line = true;
+                }
             }
         }
         if self.snap_mark.is_none() {
@@ -245,6 +252,38 @@ impl App {
             }
         }
         self.cursor = p;
+    }
+
+    /// Punkt auf der nächstgelegenen Linie im Fangbereich. Mit Ortho ist es der Punkt, an dem
+    /// die waagerechte bzw. senkrechte Richtung vom letzten Punkt aus diese Linie trifft.
+    fn line_snap(&self, raw: V, tol: f64) -> Option<V> {
+        let (a, b) = self
+            .doc
+            .ents
+            .iter()
+            .filter(|e| self.doc.layers.get(e.layer).is_some_and(|l| l.visible))
+            .flat_map(|e| crate::helpline::segments(&e.kind))
+            .map(|(a, b)| ((a, b), seg_dist(raw, a, b)))
+            .filter(|(_, d)| *d <= tol)
+            .min_by(|a, b| a.1.total_cmp(&b.1))?
+            .0;
+        let ab = b - a;
+        let l2 = ab.dot(ab);
+        if l2 < 1e-18 {
+            return None;
+        }
+        if let (true, Some(&last)) = (self.ortho, self.pts.last()) {
+            let d = raw - last;
+            let flat = d.x.abs() >= d.y.abs();
+            let (rise, gap) = if flat { (ab.y, last.y - a.y) } else { (ab.x, last.x - a.x) };
+            if rise.abs() < 1e-9 {
+                return None;
+            }
+            let t = gap / rise;
+            let hit = a + ab * t;
+            return ((-1e-9..=1.0 + 1e-9).contains(&t) && hit.dist(raw) <= 3.0 * tol).then_some(hit);
+        }
+        Some(a + ab * ((raw - a).dot(ab) / l2).clamp(0.0, 1.0))
     }
 
     fn draw_grid(&self, painter: &egui::Painter, rect: Rect) {
@@ -418,7 +457,14 @@ impl App {
             let cs = self.view.w2s(rect, self.cursor);
             if let Some(m) = self.snap_mark {
                 let sp = self.view.w2s(rect, m);
-                painter.rect_stroke(Rect::from_center_size(sp, vec2(10.0, 10.0)), 0.0, Stroke::new(1.5, Color32::from_rgb(255, 200, 0)), egui::StrokeKind::Middle);
+                let mark = Stroke::new(1.5, Color32::from_rgb(255, 200, 0));
+                if self.snap_on_line {
+                    // Kreuz: auf der Linie gefangen; Quadrat: ausgezeichneter Punkt
+                    painter.line_segment([sp + vec2(-5.0, -5.0), sp + vec2(5.0, 5.0)], mark);
+                    painter.line_segment([sp + vec2(-5.0, 5.0), sp + vec2(5.0, -5.0)], mark);
+                } else {
+                    painter.rect_stroke(Rect::from_center_size(sp, vec2(10.0, 10.0)), 0.0, mark, egui::StrokeKind::Middle);
+                }
             }
             let col = Color32::from_gray(150);
             painter.line_segment([pos2(cs.x - 8.0, cs.y), pos2(cs.x + 8.0, cs.y)], Stroke::new(1.0, col));
@@ -488,5 +534,31 @@ impl App {
                 self.msg = self.prompt();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::App;
+
+    #[test]
+    fn line_snap_catches_lines_after_points_and_follows_ortho() {
+        let mut a = App::new(None, None);
+        a.view.s = 1.0;
+        let line = |p, q| Ent { width: None, layer: 0, color: None, kind: Kind::Line { a: p, b: q } };
+        a.doc.ents = vec![line(v(0.0, 0.0), v(100.0, 100.0))];
+        a.compute_cursor(v(30.0, 34.0));
+        assert!(a.snap_on_line && a.cursor.dist(v(32.0, 32.0)) < 1e-9);
+        // der Endpunkt hat Vorrang vor der Linie
+        a.compute_cursor(v(2.0, 3.0));
+        assert!(!a.snap_on_line && a.cursor.dist(v(0.0, 0.0)) < 1e-9);
+        // mit Ortho: waagerecht vom letzten Punkt bis an die Linie
+        (a.ortho, a.pts) = (true, vec![v(-50.0, 30.0)]);
+        a.compute_cursor(v(27.0, 31.0));
+        assert!(a.snap_on_line && a.cursor.dist(v(30.0, 30.0)) < 1e-9);
+        a.snap_line = false;
+        a.compute_cursor(v(30.0, 34.0));
+        assert!(!a.snap_on_line && a.snap_mark.is_none());
     }
 }
