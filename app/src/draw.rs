@@ -45,7 +45,7 @@ impl App {
         if pts.len() < 2 {
             return;
         }
-        let pat = lt.pattern();
+        let pat: Vec<f64> = lt.pattern().iter().map(|x| x * self.doc.style.scale).collect();
         let solid = pat.is_empty() || pat.iter().cloned().fold(f64::MAX, f64::min) * self.view.s < 1.2;
         let stroke = Stroke::new(width, color);
         if solid {
@@ -55,7 +55,7 @@ impl App {
             }
             painter.add(Shape::line(sp, stroke));
         } else {
-            for s in self.dash_world(pts, closed, pat) {
+            for s in self.dash_world(pts, closed, &pat) {
                 painter.line_segment([self.view.w2s(rect, s[0]), self.view.w2s(rect, s[1])], stroke);
             }
         }
@@ -297,6 +297,15 @@ impl App {
 
         if self.show_grid {
             self.draw_grid(&painter, rect);
+        }
+        if self.show_sheet {
+            // Blattrahmen und bedruckbarer Bereich
+            let (a, b) = crate::scale::sheet_rect(&self.doc);
+            let margin = v(crate::scale::MARGIN, crate::scale::MARGIN) * self.doc.style.scale;
+            for (p, q, grey) in [(a, b, 150), (a + margin, b - margin, 70)] {
+                let r = Rect::from_two_pos(self.view.w2s(rect, p), self.view.w2s(rect, q));
+                painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_gray(grey)), egui::StrokeKind::Middle);
+            }
         }
 
         let selecting = self.tool == Tool::None || (self.tool.is_sel_tool() && !self.sel_done);

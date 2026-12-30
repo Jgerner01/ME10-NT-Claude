@@ -4,8 +4,8 @@
 //! Autor:    Johann Gerner
 
 use crate::app::App;
-use crate::model::Drawing;
-use crate::{dxf, mi, settings, versions};
+use crate::model::{Drawing, Sheet};
+use crate::{dxf, mi, scale, settings, versions};
 use eframe::egui;
 use std::path::{Path, PathBuf};
 
@@ -46,10 +46,17 @@ impl App {
             Err(e) => return self.msg = format!("Datei nicht lesbar: {}: {e}", path.display()),
         };
         let is_mi = mi::looks_like_mi(&bytes);
-        let doc = match if is_mi { mi::read_mi(&bytes) } else { dxf::read_dxf(&bytes) } {
+        let mut doc = match if is_mi { mi::read_mi(&bytes) } else { dxf::read_dxf(&bytes) } {
             Ok(d) => d,
             Err(e) => return self.msg = format!("Fehler beim Lesen: {e}"),
         };
+        let mut estimated = String::new();
+        if is_mi {
+            doc.sheet = self.fresh_doc().sheet;
+            doc.style = self.fresh_doc().style;
+            doc.style.scale = scale::estimate(&doc);
+            estimated = format!(", Maßstab {} geschätzt", scale::label(doc.style.scale));
+        }
         let n = doc.ents.len();
         self.doc = doc;
         self.undo.clear();
@@ -65,7 +72,7 @@ impl App {
         }
         self.fit_pending = true;
         self.sel_layer = 0;
-        self.msg = format!("{} gelesen: {} Elemente, {} Layer", path.display(), n, self.doc.layers.len());
+        self.msg = format!("{} gelesen: {} Elemente, {} Layer{estimated}", path.display(), n, self.doc.layers.len());
         self.remember(&path);
     }
 
@@ -177,7 +184,8 @@ impl App {
     }
 
     fn clear_doc(&mut self) {
-        self.doc = Drawing::default();
+        self.doc = self.fresh_doc();
+        self.text_h = self.doc.style.text_size;
         self.undo.clear();
         self.redo.clear();
         self.file = None;
@@ -185,6 +193,17 @@ impl App {
         self.saved = dxf::write_dxf(&self.doc);
         self.cancel();
         self.msg = "Neue Zeichnung".into();
+    }
+
+    /// Leere Zeichnung mit den Vorgaben für Maßstab, Blatt und Größen
+    fn fresh_doc(&self) -> Drawing {
+        let p = &self.prefs;
+        let mut d = Drawing::default();
+        d.style.scale = p.default_scale.max(1e-3);
+        d.style.text_size = p.text_size.max(0.1);
+        d.style.arrow_len = p.arrow_len.max(0.1);
+        d.sheet = Sheet { a3: p.default_a3, landscape: p.default_landscape };
+        d
     }
 
     fn remember(&mut self, path: &Path) {
@@ -199,13 +218,15 @@ impl App {
 
     /// Beim Programmstart: Vorgaben lesen und die genannte oder zuletzt benutzte Zeichnung laden.
     pub fn start(&mut self, open: Option<PathBuf>) {
-        self.saved = dxf::write_dxf(&self.doc);
         if self.shot.is_none() && !cfg!(test) {
             self.prefs_file = settings::path();
         }
         if let Some(f) = &self.prefs_file {
             self.prefs = settings::read(f);
         }
+        self.doc = self.fresh_doc();
+        self.text_h = self.doc.style.text_size;
+        self.saved = dxf::write_dxf(&self.doc);
         let last = self.prefs.last_file.clone().filter(|_| self.prefs.load_last);
         if let Some(p) = open.or(last) {
             self.load(p);
@@ -294,6 +315,33 @@ impl App {
                 }
             });
             ui.add_space(4.0);
+            ui.separator();
+            ui.label("Vorgaben für neue Zeichnungen:");
+            egui::Grid::new("defaults").num_columns(2).show(ui, |ui| {
+                ui.label("Maßstab");
+                egui::ComboBox::from_id_salt("def_scale").selected_text(scale::label(edit.default_scale)).show_ui(ui, |ui| {
+                    for s in scale::SCALES {
+                        ui.selectable_value(&mut edit.default_scale, s, scale::label(s));
+                    }
+                });
+                ui.end_row();
+                ui.label("Blatt");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut edit.default_a3, false, "A4");
+                    ui.radio_value(&mut edit.default_a3, true, "A3");
+                    ui.separator();
+                    ui.radio_value(&mut edit.default_landscape, true, "quer");
+                    ui.radio_value(&mut edit.default_landscape, false, "hoch");
+                });
+                ui.end_row();
+                ui.label("Texthöhe (mm auf Papier)");
+                ui.add(egui::DragValue::new(&mut edit.text_size).speed(0.1).range(1.0..=20.0));
+                ui.end_row();
+                ui.label("Pfeillänge (mm auf Papier)");
+                ui.add(egui::DragValue::new(&mut edit.arrow_len).speed(0.1).range(1.0..=20.0));
+                ui.end_row();
+            });
+            ui.separator();
             ui.checkbox(&mut edit.load_last, "Zuletzt benutzte Zeichnung beim Start laden");
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -308,6 +356,8 @@ impl App {
                     s.drawing_dir = edit.drawing_dir.clone();
                     s.version_dir = edit.version_dir.clone();
                     s.load_last = edit.load_last;
+                    (s.default_scale, s.default_a3, s.default_landscape) = (edit.default_scale, edit.default_a3, edit.default_landscape);
+                    (s.text_size, s.arrow_len) = (edit.text_size, edit.arrow_len);
                 });
                 self.msg = match result {
                     Ok(_) => "Einstellungen gespeichert".into(),

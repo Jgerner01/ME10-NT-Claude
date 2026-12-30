@@ -91,6 +91,29 @@ pub struct DimStyle {
     pub decimals: usize,
     pub arrow: ArrowMode,
     pub arrow_fill: bool,
+    /// Zeichnungsmaßstab 1:scale; die Längen oben sind Millimeter auf dem Papier
+    pub scale: f64,
+}
+
+/// Blattformat für Anzeige und Druck
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Sheet {
+    pub a3: bool,
+    pub landscape: bool,
+}
+
+impl Default for Sheet {
+    fn default() -> Self {
+        Sheet { a3: false, landscape: true }
+    }
+}
+
+impl DimStyle {
+    /// Längen in Zeichnungseinheiten
+    pub fn scaled(&self) -> DimStyle {
+        let n = self.scale;
+        DimStyle { text_size: self.text_size * n, arrow_len: self.arrow_len * n, ext_len: self.ext_len * n, offset_point: self.offset_point * n, text_gap: self.text_gap * n, offset_line: self.offset_line * n, ..self.clone() }
+    }
 }
 
 impl Default for DimStyle {
@@ -105,6 +128,7 @@ impl Default for DimStyle {
             decimals: 2,
             arrow: ArrowMode::Auto,
             arrow_fill: true,
+            scale: 1.0,
         }
     }
 }
@@ -202,7 +226,7 @@ impl Dim {
     }
 
     pub fn geometry(&self) -> DimGeo {
-        let st = &self.style;
+        let st = &self.style.scaled();
         let mut g = DimGeo {
             filled: st.arrow_fill,
             ..Default::default()
@@ -231,7 +255,7 @@ impl Dim {
                 let inside = match st.arrow {
                     ArrowMode::Inside => true,
                     ArrowMode::Outside => false,
-                    ArrowMode::Auto => len >= 2.0 * st.arrow_len + 0.5,
+                    ArrowMode::Auto => len >= 2.0 * st.arrow_len + 0.5 * st.scale,
                 };
                 let mut text_c = a.mid(b);
                 if len < 1e-9 {
@@ -392,6 +416,7 @@ pub struct Drawing {
     pub ents: Vec<Ent>,
     pub cur_layer: usize,
     pub style: DimStyle,
+    pub sheet: Sheet,
 }
 
 impl Default for Drawing {
@@ -405,6 +430,7 @@ impl Default for Drawing {
             ents: vec![],
             cur_layer: 0,
             style: DimStyle::default(),
+            sheet: Sheet::default(),
         }
     }
 }

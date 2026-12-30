@@ -1,6 +1,4 @@
-use crate::dxf;
 use crate::geom::*;
-use crate::mi;
 use crate::model::*;
 use eframe::egui::{self, vec2, Color32};
 use std::f64::consts::PI;
@@ -203,6 +201,8 @@ pub struct App {
     /// Fenster „Versionen“ offen, mit der Liste der gesicherten Stände
     pub version_list: Option<Vec<(u32, PathBuf)>>,
     pub restore: Option<PathBuf>,
+    pub show_sheet: bool,
+    pub pending_scale: Option<f64>,
     pub logo: Option<egui::TextureHandle>,
     pub prefs: crate::settings::Settings,
     pub prefs_file: Option<PathBuf>,
@@ -274,6 +274,8 @@ impl App {
             quit_confirmed: false,
             version_list: None,
             restore: None,
+            show_sheet: true,
+            pending_scale: None,
             logo: None,
             prefs: Default::default(),
             prefs_file: None,
@@ -602,7 +604,7 @@ impl App {
                 self.add_kinds(vec![k]);
             }
             Tool::Hatch if self.pts.len() >= 3 => {
-                let k = Kind::Hatch { pts: self.pts.clone(), angle: self.hatch_angle.to_radians(), dist: self.hatch_dist };
+                let k = Kind::Hatch { pts: self.pts.clone(), angle: self.hatch_angle.to_radians(), dist: self.hatch_dist * self.doc.style.scale };
                 self.add_kinds(vec![k]);
             }
             _ => {}
@@ -676,7 +678,7 @@ impl App {
         }
         if let Some(p) = self.pending_text {
             if !s.is_empty() {
-                let k = Kind::Text { p, h: self.text_h, rot: self.text_rot.to_radians(), s: s.replace("\\n", "\n") };
+                let k = Kind::Text { p, h: self.text_h * self.doc.style.scale, rot: self.text_rot.to_radians(), s: s.replace("\\n", "\n") };
                 self.add_kinds(vec![k]);
             }
             self.pending_text = None;
@@ -776,7 +778,10 @@ impl App {
     // -------------------------------------------------------------- view helpers
 
     pub fn zoom_fit(&mut self) {
-        let ext = self.doc.extents().unwrap_or((v(0.0, 0.0), v(297.0, 210.0)));
+        let ext = match self.doc.extents() {
+            Some(e) if !self.show_sheet || !crate::scale::fits(&self.doc) => e,
+            _ => crate::scale::sheet_rect(&self.doc),
+        };
         let sz = v((ext.1.x - ext.0.x).max(1.0), (ext.1.y - ext.0.y).max(1.0));
         self.view.c = ext.0.mid(ext.1);
         let avail = self.canvas_size.unwrap_or(vec2(900.0, 600.0));

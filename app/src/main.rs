@@ -12,6 +12,8 @@ mod modify;
 mod menu;
 mod files;
 mod settings;
+mod scale;
+mod print;
 mod versions;
 mod update;
 mod version;

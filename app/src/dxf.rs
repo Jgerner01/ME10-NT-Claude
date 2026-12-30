@@ -119,6 +119,19 @@ pub fn write_dxf(doc: &Drawing) -> Vec<u8> {
     w.f(40, doc.style.offset_point);
     w.g(9, "$DIMGAP");
     w.f(40, doc.style.text_gap);
+    w.g(9, "$DIMDLI");
+    w.f(40, doc.style.offset_line);
+    w.g(9, "$DIMSCALE");
+    w.f(40, doc.style.scale);
+    w.g(9, "$LTSCALE");
+    w.f(40, doc.style.scale);
+    // Blatt und Nachkommastellen in den freien Benutzervariablen (0 = nicht angegeben)
+    w.g(9, "$USERI1");
+    w.i(70, if doc.sheet.a3 { 3 } else { 4 });
+    w.g(9, "$USERI2");
+    w.i(70, if doc.sheet.landscape { 1 } else { 2 });
+    w.g(9, "$USERI3");
+    w.i(70, doc.style.decimals as i64 + 1);
     w.g(0, "ENDSEC");
 
     w.g(0, "SECTION");
@@ -139,6 +152,13 @@ pub fn write_dxf(doc: &Drawing) -> Vec<u8> {
             w.f(49, if i % 2 == 0 { *p } else { -*p });
         }
     }
+    w.g(0, "ENDTAB");
+    w.g(0, "TABLE");
+    w.g(2, "APPID");
+    w.i(70, 1);
+    w.g(0, "APPID");
+    w.g(2, "ME10NT");
+    w.i(70, 0);
     w.g(0, "ENDTAB");
     w.g(0, "TABLE");
     w.g(2, "LAYER");
@@ -287,6 +307,10 @@ pub fn write_dxf(doc: &Drawing) -> Vec<u8> {
                         w.pt(16, *q);
                     }
                 }
+                // Pfeilart je Maß
+                w.g(1001, "ME10NT");
+                w.i(1070, match d.style.arrow { ArrowMode::Auto => 0, ArrowMode::Inside => 1, ArrowMode::Outside => 2 });
+                w.i(1070, d.style.arrow_fill as i64);
             }
         }
     }
@@ -617,8 +641,18 @@ fn entity_kinds(r: &RawEnt, blocks: &HashMap<String, Vec<RawEnt>>, depth: usize,
                 }
                 _ => {}
             }
+            // eigene Winkelmaße bleiben Maße; fremde werden als Geometrie übernommen
+            let own: Vec<i64> = r.d.iter().filter(|p| p.0 == 1070).filter_map(|p| p.1.trim().parse().ok()).collect();
+            if t == 2 && !own.is_empty() {
+                dim = Some(DimKind::Angle { vtx: r.pt(10), p1: r.pt(14), p2: r.pt(15), q: r.pt(16) });
+            }
             if let Some(kind) = dim {
-                push(Kind::Dim(Dim { kind, text, style: DimStyle::default() }));
+                let mut style = DimStyle::default();
+                if let [arrow, fill] = own[..] {
+                    style.arrow = match arrow { 1 => ArrowMode::Inside, 2 => ArrowMode::Outside, _ => ArrowMode::Auto };
+                    style.arrow_fill = fill != 0;
+                }
+                push(Kind::Dim(Dim { kind, text, style }));
             } else if let Some(name) = r.s(2) {
                 // fall back to the geometry stored in the dimension's block
                 if let Some(ents) = blocks.get(name) {
@@ -681,7 +715,7 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
     if prs.is_empty() {
         return Err("Keine DXF-Daten gefunden".into());
     }
-    let mut doc = Drawing { layers: vec![Layer { name: "0".into(), color: 7, ltype: LType::Solid, visible: true }], ents: vec![], cur_layer: 0, style: DimStyle::default() };
+    let mut doc = Drawing { layers: vec![Layer { name: "0".into(), color: 7, ltype: LType::Solid, visible: true }], ents: vec![], cur_layer: 0, style: DimStyle::default(), sheet: Sheet::default() };
     // split sections
     let mut sections: HashMap<String, Vec<Pair>> = HashMap::new();
     let mut cur: Option<String> = None;
@@ -706,6 +740,21 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
         for p in h {
             if p.0 == 9 {
                 var = p.1.clone();
+            } else if p.0 == 70 {
+                match (var.as_str(), p.1.trim().parse::<i64>().unwrap_or(0)) {
+                    ("$USERI1", x @ (3 | 4)) => doc.sheet.a3 = x == 3,
+                    ("$USERI2", x @ (1 | 2)) => doc.sheet.landscape = x == 1,
+                    ("$USERI3", x @ 1..=7) => doc.style.decimals = x as usize - 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+    if let Some(h) = sections.get("HEADER") {
+        let mut var = String::new();
+        for p in h {
+            if p.0 == 9 {
+                var = p.1.clone();
             } else if p.0 == 40 {
                 let x: f64 = p.1.trim().parse().unwrap_or(0.0);
                 match var.as_str() {
@@ -714,6 +763,8 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
                     "$DIMEXE" if x >= 0.0 => doc.style.ext_len = x,
                     "$DIMEXO" if x >= 0.0 => doc.style.offset_point = x,
                     "$DIMGAP" if x >= 0.0 => doc.style.text_gap = x,
+                    "$DIMDLI" if x >= 0.0 => doc.style.offset_line = x,
+                    "$DIMSCALE" if x > 0.0 => doc.style.scale = x,
                     _ => {}
                 }
             }
@@ -798,12 +849,30 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
         };
         doc.ents.push(Ent { layer, color: c, kind: k });
     }
+    doc.apply_dim_sizes();
     Ok(doc)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scale_sheet_and_dimension_sizes_survive_saving() {
+        let mut d = Drawing::default();
+        d.style = DimStyle { scale: 20.0, text_size: 5.0, decimals: 0, offset_line: 9.0, ..DimStyle::default() };
+        d.sheet = Sheet { a3: true, landscape: false };
+        let style = DimStyle { arrow: ArrowMode::Outside, arrow_fill: false, ..d.style.clone() };
+        let kind = DimKind::Angle { vtx: v(0.0, 0.0), p1: v(40.0, 0.0), p2: v(30.0, 30.0), q: v(30.0, 8.0) };
+        d.ents.push(Ent { layer: 0, color: None, kind: Kind::Dim(Dim { kind, text: None, style }) });
+        let back = read_dxf(&write_dxf(&d)).unwrap();
+        assert_eq!((back.style.scale, back.style.text_size, back.style.decimals, back.style.offset_line), (20.0, 5.0, 0, 9.0));
+        assert_eq!(back.sheet, d.sheet);
+        let Kind::Dim(dim) = &back.ents[0].kind else { panic!("kein Maß") };
+        assert_eq!((dim.style.text_size, dim.style.scale), (5.0, 20.0));
+        assert!(dim.style.arrow == ArrowMode::Outside && !dim.style.arrow_fill);
+        assert_eq!(write_dxf(&back), write_dxf(&d), "unverändert");
+    }
 
     #[test]
     fn roundtrip_and_demo() {
@@ -825,7 +894,7 @@ mod tests {
         std::fs::write("shots/demo.dxf", &bytes).unwrap();
         let back = read_dxf(&bytes).unwrap();
         let dims = back.ents.iter().filter(|e| matches!(e.kind, Kind::Dim(_))).count();
-        assert_eq!(dims, 4, "angular dimension falls back to block geometry");
+        assert_eq!(dims, 5, "auch das Winkelmaß bleibt ein Maß");
         assert!(back.ents.len() >= d.ents.len());
     }
 }

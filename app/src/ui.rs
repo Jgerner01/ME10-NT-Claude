@@ -138,6 +138,10 @@ impl App {
                     ui.close();
                 }
                 ui.separator();
+                if ui.button("Drucken (PDF) …").clicked() {
+                    self.print_pdf();
+                    ui.close();
+                }
                 if ui.button("Versionen …").clicked() {
                     self.open_versions();
                     ui.close();
@@ -202,13 +206,15 @@ impl App {
                 r.request_focus();
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(format!("X {:>10.3}  Y {:>10.3}", self.cursor.x, self.cursor.y)).monospace());
             ui.separator();
             ui.checkbox(&mut self.snap_obj, "Fang (F3)");
             ui.checkbox(&mut self.show_grid, "Raster (F7)");
             ui.checkbox(&mut self.snap_grid, "Rasterfang");
             ui.checkbox(&mut self.ortho, "Ortho (F8)");
+            ui.separator();
+            self.scale_bar(ui);
             ui.separator();
             let ln = self.doc.layers[self.doc.cur_layer.min(self.doc.layers.len() - 1)].name.clone();
             ui.label(format!("Layer: {}", ln));
@@ -301,10 +307,10 @@ impl App {
             egui::Window::new("Bemaßung und Text").open(&mut open).show(ctx, |ui| {
                 let st = &mut self.doc.style;
                 egui::Grid::new("dimgrid").num_columns(2).show(ui, |ui| {
-                    ui.label("DIM_TEXT_SIZE (Texthöhe)");
+                    ui.label("DIM_TEXT_SIZE (Texthöhe, mm auf Papier)");
                     ui.add(egui::DragValue::new(&mut st.text_size).speed(0.1).range(0.1..=100.0));
                     ui.end_row();
-                    ui.label("Pfeillänge");
+                    ui.label("Pfeillänge (mm auf Papier)");
                     ui.add(egui::DragValue::new(&mut st.arrow_len).speed(0.1).range(0.1..=50.0));
                     ui.end_row();
                     ui.label("DIM_EXTENSION_LENGTH");
@@ -340,10 +346,10 @@ impl App {
                     ui.label("Maßtext (leer = automatisch, <> = Messwert)");
                     ui.text_edit_singleline(&mut self.dim_text);
                     ui.end_row();
-                    ui.label("Texthöhe (Text)");
+                    ui.label("Texthöhe Text (mm auf Papier)");
                     ui.add(egui::DragValue::new(&mut self.text_h).speed(0.1).range(0.1..=500.0));
                     ui.end_row();
-                    ui.label("Schraffur Winkel / Abstand");
+                    ui.label("Schraffur Winkel / Abstand (mm auf Papier)");
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut self.hatch_angle).suffix("°"));
                         ui.add(egui::DragValue::new(&mut self.hatch_dist).speed(0.1).range(0.1..=100.0));
@@ -450,5 +456,9 @@ impl eframe::App for App {
         let unsaved = self.updater.is_open() && self.unsaved();
         self.updater.show(&ctx, unsaved);
         self.file_windows(&ctx);
+        self.scale_question(&ctx);
+        if self.show_settings {
+            self.doc.apply_dim_sizes();
+        }
     }
 }

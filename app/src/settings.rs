@@ -14,13 +14,20 @@ pub struct Settings {
     /// Versionsverzeichnis (leer = Vorgabe, siehe versions::root)
     pub version_dir: String,
     /// zuletzt benutzte Zeichnung beim Start laden
+    /// Vorgaben für neue Zeichnungen
+    pub default_scale: f64,
+    pub default_a3: bool,
+    pub default_landscape: bool,
+    /// Millimeter auf dem Papier
+    pub text_size: f64,
+    pub arrow_len: f64,
     pub load_last: bool,
     pub last_file: Option<PathBuf>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { drawing_dir: String::new(), version_dir: String::new(), load_last: true, last_file: None }
+        Settings { drawing_dir: String::new(), version_dir: String::new(), default_scale: 10.0, default_a3: false, default_landscape: true, text_size: 3.5, arrow_len: 3.0, load_last: true, last_file: None }
     }
 }
 

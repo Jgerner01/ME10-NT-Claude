@@ -58,3 +58,10 @@ Neue Version veröffentlichen:
 Beim Speichern wird der bisherige Stand fortlaufend nummeriert ins Versionsverzeichnis kopiert
 (*Datei → Einstellungen*; Vorgabe `Versionen` neben dem Zeichnungsverzeichnis, sonst `Dokumente\ME10-NT\Versionen`).
 *Datei → Versionen …* öffnet ältere Stände. Code: `src/versions.rs`.
+
+## Maßstab und Druck
+
+Gezeichnet wird 1:1 in Millimetern. Texte, Maße und Schraffurabstände werden in mm auf dem Papier angegeben;
+Maßstab 1:N und Blatt (A4/A3) stehen in der Statuszeile und werden in der DXF gespeichert (`$DIMSCALE`).
+*Datei → Drucken (PDF)* erzeugt ein maßstäbliches PDF (beim Drucken „Tatsächliche Größe“ wählen).
+Bei MI-Dateien wird der Maßstab geschätzt. Code: `src/scale.rs`, `src/print.rs`.

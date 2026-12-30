@@ -434,7 +434,7 @@ impl App {
                         _ => None,
                     };
                     match pts {
-                        Some(pts) => self.add_kinds(vec![Kind::Hatch { pts, angle: self.hatch_angle.to_radians(), dist: self.hatch_dist }]),
+                        Some(pts) => self.add_kinds(vec![Kind::Hatch { pts, angle: self.hatch_angle.to_radians(), dist: self.hatch_dist * self.doc.style.scale }]),
                         None => self.msg = "Das ist keine geschlossene Kontur (Rechteck, geschlossene Polylinie oder Kreis)".into(),
                     }
                 }
