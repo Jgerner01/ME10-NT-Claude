@@ -869,7 +869,7 @@ impl Ent {
 
     /// Elements whose end points follow when a connected element is changed.
     pub fn connectable(&self) -> bool {
-        matches!(self.kind, Kind::Line { .. } | Kind::Poly { .. } | Kind::Dim(_))
+        matches!(self.kind, Kind::Line { .. } | Kind::Poly { .. } | Kind::Dim(_) | Kind::Hatch { .. })
     }
 
     /// Outline as polylines (used for window selection).

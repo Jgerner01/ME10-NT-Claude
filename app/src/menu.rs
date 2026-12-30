@@ -3,6 +3,7 @@
 //! small boxes that changes with the main menu, with the FENSTER menu below it.
 use crate::app::*;
 use crate::model::*;
+use crate::prefs_ui::Tab;
 use eframe::egui::{self, vec2, Align2, Color32, FontId, Sense, Stroke};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -22,7 +23,15 @@ pub enum Act {
     ClearPrefix,
     ClearPostfix,
     ClearDimText,
-    Settings,
+    Settings(Tab),
+    SelNone,
+    Center,
+    Explode,
+    ToLayer,
+    Redo,
+    SnapLine,
+    Print,
+    Versions,
     TitleData,
     AdoptFrame,
     HelpClear,
@@ -39,7 +48,6 @@ pub enum Act {
     ZoomIn,
     ZoomOut,
     ZoomLast,
-    Redraw,
     Store(usize),
     Recall(usize),
     FileOpen,
@@ -57,7 +65,6 @@ pub enum Style {
     Green,
     Blue,
     Red,
-    Pink,
     Empty,
 }
 
@@ -90,84 +97,73 @@ pub fn sub_menu(id: MenuId) -> (&'static str, Vec<Row>) {
             "ERSTELLEN 1",
             vec![
                 Gap,
-                Two(c("LINIE", Cmd, t(Tool::Line)), c("2 Pkte", Opt, t(Tool::Line))),
-                Two(c("Polygon", Opt, t(Tool::Poly)), c("Waagerecht", Opt, t(Tool::LineH))),
-                Two(c("Senkrecht", Opt, t(Tool::LineV)), c("Parallel", Opt, t(Tool::Offset))),
-                Two(c("Lotrecht", Opt, t(Tool::LineNorm)), E),
+                Two(c("LINIE", Cmd, t(Tool::Line)), c("Polygon", Opt, t(Tool::Poly))),
+                Two(c("Waagerecht", Opt, t(Tool::LineH)), c("Senkrecht", Opt, t(Tool::LineV))),
+                Two(c("Parallel", Opt, t(Tool::Offset)), c("Lotrecht", Opt, t(Tool::LineNorm))),
                 Two(c("Rechteck", Opt, t(Tool::Rect)), E),
                 Gap,
-                Two(c("KREIS", Cmd, t(Tool::Circle)), c("Mitt&Umf/R", Opt, t(Tool::Circle))),
-                Two(c("3 Pkte", Opt, t(Tool::Circle3P)), c("Durchmessr", Opt, t(Tool::Circle2P))),
-                Two(c("Konzentr", Opt, t(Tool::Offset)), E),
+                Two(c("KREIS", Cmd, t(Tool::Circle)), c("3 Pkte", Opt, t(Tool::Circle3P))),
+                Two(c("Durchmessr", Opt, t(Tool::Circle2P)), E),
                 Gap,
-                Two(c("BOGEN", Cmd, t(Tool::Arc3)), c("3 Pkte", Opt, t(Tool::Arc3))),
-                Two(c("Mitt & End", Opt, t(Tool::ArcCSE)), E),
-                Gap,
-                Two(c("TEXT", Cmd, t(Tool::Text)), c("SCHRAFFUR", Cmd, t(Tool::Hatch))),
+                Two(c("BOGEN", Cmd, t(Tool::Arc3)), c("Mitt & End", Opt, t(Tool::ArcCSE))),
             ],
         ),
         MenuId::Aendern => (
             "ÄNDERN 1",
             vec![
                 Gap,
-                Two(c("ÄNDERN", Cmd, Act::None), c("Mit Lösch", Opt, Act::KeepOrig(false))),
-                Two(E, c("Ohne Lösch", Opt, Act::KeepOrig(true))),
+                Two(c("AUSWAHL", Cmd, t(Tool::None)), c("Aufheben", Opt, Act::SelNone)),
+                Two(c("Mit Lösch", Opt, Act::KeepOrig(false)), c("Ohne Lösch", Opt, Act::KeepOrig(true))),
+                Two(c("Anschluss", Opt, Act::Connect), E),
                 Gap,
                 Two(c("BEWEGEN", Sub, t(Tool::Move)), c("2 Pkte", Opt, Act::Axis(0))),
                 Two(c("Waagerecht", Opt, Act::Axis(1)), c("Senkrecht", Opt, Act::Axis(2))),
-                Two(c("Mehrfach", Opt, Act::Multiple), c("Anschluss", Opt, Act::Connect)),
-                Two(c("DREHEN", Sub, t(Tool::Rotate)), c("Mitte", Opt, Act::None)),
+                Two(c("KOPIEREN", Sub, t(Tool::Copy)), c("Mehrfach", Opt, Act::Multiple)),
+                Two(c("DREHEN", Sub, t(Tool::Rotate)), c("Mitte", Opt, Act::Center)),
+                Two(c("MASSSTAB", Sub, t(Tool::Scale)), c("Mitte", Opt, Act::Center)),
                 Two(c("SPIEGELN", Sub, t(Tool::Mirror)), c("2 Pkte", Opt, Act::MirrorAxis(0))),
                 Two(c("Waagerecht", Opt, Act::MirrorAxis(1)), c("Senkrecht", Opt, Act::MirrorAxis(2))),
-                Two(c("MASSSTAB", Sub, t(Tool::Scale)), c("Mitte", Opt, Act::None)),
-                Two(c("ÄHNLICH", Sub, t(Tool::Offset)), E),
                 Gap,
-                Two(c("DEHNEN", Cmd, t(Tool::Stretch)), E),
+                Two(c("DEHNEN", Cmd, t(Tool::Stretch)), c("AUFLÖSEN", Cmd, Act::Explode)),
                 Two(c("STUTZEN", Cmd, t(Tool::Trim)), c("VERLÄNGERN", Cmd, t(Tool::Extend))),
-                Two(c("KOPIEREN", Cmd, t(Tool::Copy)), c("LÖSCHEN", Red, t(Tool::Erase))),
+                Two(c("AUF LAYER", Cmd, Act::ToLayer), E),
             ],
         ),
         MenuId::Bemassen => (
             "BEMASSEN",
             vec![
-                Two(c("LINIEN SET", Green, Act::Settings), c("TEXTE SET", Green, Act::Settings)),
-                Two(c("EINFACH", Cmd, Act::DimEinfach), E),
-                Two(c("KETTENMASS", Cmd, t(Tool::DimChain)), E),
                 Gap,
-                Two(c("MASSRICHT", Sub, Act::None), c("Parallel", Opt, Act::DimOrient(Tool::DimAl))),
+                Two(c("EINFACH", Cmd, Act::DimEinfach), c("KETTENMASS", Cmd, t(Tool::DimChain))),
                 Two(c("Waagerecht", Opt, Act::DimOrient(Tool::DimH)), c("Senkrecht", Opt, Act::DimOrient(Tool::DimV))),
+                Two(c("Parallel", Opt, Act::DimOrient(Tool::DimAl)), E),
                 Gap,
-                Two(c("BEM AUTO", Sub, Act::Arrow(ArrowMode::Auto)), c("Pfeil innen", Opt, Act::Arrow(ArrowMode::Inside))),
-                Two(E, c("Pfeil außen", Opt, Act::Arrow(ArrowMode::Outside))),
-                Gap,
-                Two(c("RADIUS", Cmd, t(Tool::DimRad)), E),
-                Two(c("DURCHMESSR", Cmd, t(Tool::DimDia)), E),
+                Two(c("RADIUS", Cmd, t(Tool::DimRad)), c("DURCHMESSR", Cmd, t(Tool::DimDia))),
                 Two(c("WINKEL", Cmd, t(Tool::DimAng)), E),
+                Gap,
+                Two(c("Pfeil auto", Opt, Act::Arrow(ArrowMode::Auto)), c("Pfeil innen", Opt, Act::Arrow(ArrowMode::Inside))),
+                Two(c("Pfeil außen", Opt, Act::Arrow(ArrowMode::Outside)), E),
                 Gap,
                 Two(c("PRÄFIX NEU", Sub, Act::Ask(Input::Prefix)), c("PRÄFIX ALT", Sub, Act::ClearPrefix)),
                 Two(c("POSTFX NEU", Sub, Act::Ask(Input::Postfix)), c("POSTFX ALT", Sub, Act::ClearPostfix)),
                 Two(c("TEXT NEU", Sub, Act::Ask(Input::DimText)), c("TEXT ALT", Sub, Act::ClearDimText)),
+                Gap,
+                Two(c("EINSTELLEN", Green, Act::Settings(Tab::Dim)), E),
             ],
         ),
         MenuId::Schraffur => (
             "SCHRAFFUR",
             vec![
                 Gap,
-                Two(c("START", Cmd, t(Tool::HatchAuto)), c("Auto", Opt, t(Tool::HatchAuto))),
-                Two(E, c("Manuell", Opt, t(Tool::Hatch))),
-                Gap,
-                Two(c("SETZEN", Cmd, Act::None), c("Winkel", Opt, Act::Ask(Input::HatchAngle))),
-                Two(c("Abstand", Opt, Act::Ask(Input::HatchDist)), E),
+                Two(c("AUTO", Cmd, t(Tool::HatchAuto)), c("MANUELL", Cmd, t(Tool::Hatch))),
+                Two(c("Winkel", Opt, Act::Ask(Input::HatchAngle)), c("Abstand", Opt, Act::Ask(Input::HatchDist))),
             ],
         ),
         MenuId::Text => (
             "TEXT 1",
             vec![
                 Gap,
-                Two(c("EINGEBEN", Cmd, t(Tool::Text)), c("Zeile", Opt, t(Tool::Text))),
-                Gap,
-                Two(c("SETZEN", Cmd, Act::None), c("Winkel", Opt, Act::Ask(Input::TextAngle))),
-                Two(c("Größe", Opt, Act::Ask(Input::TextSize)), E),
+                Two(c("EINGEBEN", Cmd, t(Tool::Text)), E),
+                Two(c("Winkel", Opt, Act::Ask(Input::TextAngle)), c("Größe", Opt, Act::Ask(Input::TextSize))),
             ],
         ),
         MenuId::Hilf => (
@@ -186,15 +182,13 @@ pub fn sub_menu(id: MenuId) -> (&'static str, Vec<Row>) {
             "DATEI 1",
             vec![
                 Gap,
-                Two(c("LADEN", Cmd, Act::FileOpen), c("Zeichnung", Opt, Act::FileOpen)),
+                Two(c("NEU", Cmd, Act::FileNew), c("LADEN", Cmd, Act::FileOpen)),
+                Two(c("SPEICHERN", Cmd, Act::FileSave), c("SPEICH UNT", Cmd, Act::FileSaveAs)),
+                Two(c("DRUCKEN", Cmd, Act::Print), c("VERSIONEN", Cmd, Act::Versions)),
                 Gap,
-                Two(c("SPEICHERN", Cmd, Act::FileSave), c("DXF", Opt, Act::FileSave)),
-                Two(c("SPEICH UNT", Cmd, Act::FileSaveAs), E),
+                Two(c("BESCHRIFT", Cmd, Act::TitleData), c("RAHMEN", Cmd, Act::AdoptFrame)),
                 Gap,
-                Two(c("NEU", Cmd, Act::FileNew), E),
-                Gap,
-                Two(c("BESCHRIFT", Cmd, Act::TitleData), c("Feld", Opt, Act::TitleData)),
-                Two(c("RAHMEN", Cmd, Act::AdoptFrame), c("in Layer", Opt, Act::AdoptFrame)),
+                Two(c("EINSTELLEN", Green, Act::Settings(Tab::General)), E),
             ],
         ),
     }
@@ -205,9 +199,9 @@ pub fn window_menu() -> Vec<Row> {
     use Style::*;
     vec![
         Gap,
-        Two(c("Neuzch", Opt, Act::Redraw), c("Einpass", Opt, Act::ZoomFit)),
-        Two(c("Zuletzt", Opt, Act::ZoomLast), c("Zoom", Opt, t(Tool::ZoomWin))),
+        Two(c("Einpass", Opt, Act::ZoomFit), c("Zoom", Opt, t(Tool::ZoomWin))),
         Two(c("Zoom +", Opt, Act::ZoomIn), c("Zoom −", Opt, Act::ZoomOut)),
+        Two(c("Zuletzt", Opt, Act::ZoomLast), E),
         Gap,
         Two(c("Spei 1", Opt, Act::Store(0)), c("Rück 1", Opt, Act::Recall(0))),
         Two(c("Spei 2", Opt, Act::Store(1)), c("Rück 2", Opt, Act::Recall(1))),
@@ -225,19 +219,19 @@ pub fn main_menu() -> Vec<Cell> {
         c("DATEI", Head, Act::Menu(MenuId::Datei)),
         c("ÄNDERN", Head, Act::Menu(MenuId::Aendern)),
         c("HILFSLIN", Head, Act::Menu(MenuId::Hilf)),
-        c("ENDE", Blue, Act::Confirm),
         c("ALLES", Blue, Act::All),
         c("BESTÄTIGEN", Blue, Act::Confirm),
-        c("HILFE", Blue, Act::Help),
         c("ZURÜCK", Blue, Act::Undo),
+        c("WIEDERHOL", Blue, Act::Redo),
         c("ABBRUCH", Blue, Act::Cancel),
+        c("INFO", Blue, Act::Help),
         c("ME BEENDEN", Blue, Act::Quit),
         c("LÖSCHEN", Red, t(Tool::Erase)),
         E,
         c("FANGEN", Head, Act::Snap),
+        c("LINIENFANG", Head, Act::SnapLine),
         c("GITTER", Head, Act::Grid),
         c("ORTHO", Head, Act::Ortho),
-        c("FENSTER", Head, Act::ZoomFit),
     ]
 }
 
@@ -256,7 +250,6 @@ fn colors(s: Style) -> (Color32, Color32) {
         Style::Green => (Color32::from_rgb(67, 96, 72), TEXT),
         Style::Blue => (Color32::from_rgb(65, 70, 114), TEXT),
         Style::Red => (Color32::from_rgb(115, 67, 74), TEXT),
-        Style::Pink => (Color32::from_rgb(115, 67, 74), TEXT),
         Style::Empty => (EMPTY, EMPTY),
     }
 }
@@ -274,6 +267,8 @@ impl App {
             Act::DimOrient(x) => self.dim_orient == x,
             Act::DimEinfach => self.tool == self.dim_orient,
             Act::Arrow(m) => self.doc.style.arrow == m,
+            Act::Center => self.base_center,
+            Act::SnapLine => self.snap_obj && self.snap_line,
             Act::Snap => self.snap_obj,
             Act::Grid => self.show_grid,
             Act::Ortho => self.ortho,
@@ -291,10 +286,16 @@ impl App {
                 }
                 self.set_tool(x);
             }
-            Act::KeepOrig(b) => self.keep_orig = b,
+            Act::KeepOrig(b) => {
+                self.keep_orig = b;
+                self.msg = self.prompt();
+            }
             Act::Multiple => self.multiple = !self.multiple,
             Act::Connect => self.connect = !self.connect,
-            Act::Axis(n) => self.axis = n,
+            Act::Axis(n) => {
+                self.axis = n;
+                self.msg = self.prompt();
+            }
             Act::MirrorAxis(n) => self.mirror_axis = n,
             Act::DimOrient(x) => {
                 self.dim_orient = x;
@@ -319,7 +320,28 @@ impl App {
             Act::ClearPrefix => self.dim_prefix.clear(),
             Act::ClearPostfix => self.dim_postfix.clear(),
             Act::ClearDimText => self.dim_text.clear(),
-            Act::Settings => self.open_settings(crate::prefs_ui::Tab::Dim),
+            Act::Settings(tab) => self.open_settings(tab),
+            Act::SelNone => {
+                self.sel.clear();
+                self.sel_done = false;
+                self.pts.clear();
+                self.stretch_win = None;
+                self.msg = self.prompt();
+            }
+            Act::Center => {
+                self.base_center = !self.base_center;
+                self.auto_base();
+                self.msg = self.prompt();
+            }
+            Act::Explode => self.explode_selection(),
+            Act::ToLayer => self.selection_to_layer(),
+            Act::Redo => self.do_redo(),
+            Act::SnapLine => {
+                self.snap_line = !(self.snap_obj && self.snap_line);
+                self.snap_obj |= self.snap_line;
+            }
+            Act::Print => self.print_pdf(),
+            Act::Versions => self.open_versions(),
             Act::TitleData => self.open_title(),
             Act::AdoptFrame => self.adopt_offer = true,
             Act::HelpClear => self.clear_help(),
@@ -331,10 +353,7 @@ impl App {
                 self.msg = self.prompt();
             }
             Act::Confirm => self.finish(),
-            Act::All => {
-                self.sel = (0..self.doc.ents.len()).filter(|i| self.doc.layers[self.doc.ents[*i].layer.min(self.doc.layers.len() - 1)].visible && !self.doc.is_help(&self.doc.ents[*i])).collect();
-                self.msg = format!("{} Element(e) gewählt", self.sel.len());
-            }
+            Act::All => self.select_all(),
             Act::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Act::Help => self.show_about = true,
             Act::Snap => self.snap_obj = !self.snap_obj,
@@ -358,7 +377,6 @@ impl App {
                     self.view = v;
                 }
             }
-            Act::Redraw => {}
             Act::Store(i) => {
                 self.views[i] = Some(self.view);
                 self.msg = format!("Fenster {} gespeichert", i + 1);
@@ -372,10 +390,9 @@ impl App {
                 }
             }
             Act::FileOpen => self.open_dialog(),
-            Act::FileSave => match self.file.clone() {
-                Some(f) => { self.save_to(f); }
-                None => { self.save_as(); },
-            },
+            Act::FileSave => {
+                self.save();
+            }
             Act::FileSaveAs => { self.save_as(); },
             Act::FileNew => self.new_doc(),
         }
@@ -394,7 +411,7 @@ impl App {
             if matches!(cell.style, Style::Opt) {
                 bg = ACTIVE;
                 fg = TEXT;
-            } else if !matches!(cell.style, Style::Head | Style::Blue | Style::Red) || matches!(cell.act, Act::Snap | Act::Grid | Act::Ortho | Act::Menu(_)) {
+            } else if !matches!(cell.style, Style::Head | Style::Blue | Style::Red) || matches!(cell.act, Act::Snap | Act::SnapLine | Act::Grid | Act::Ortho | Act::Menu(_)) {
                 bg = ACTIVE;
             }
         }

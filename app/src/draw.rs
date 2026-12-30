@@ -386,7 +386,7 @@ impl App {
                     self.draw_path(painter, rect, &pp, false, solid, prev_col, 1.0);
                 } else if pp.len() >= 3 {
                     let d = pp[1] - pp[0];
-                    let angle = if d.x.abs() >= d.y.abs() { 0.0 } else { PI / 2.0 };
+                    let angle = self.chain_angle(d);
                     let k = Kind::Dim(Dim { text_at: None, kind: DimKind::Linear { p1: pp[0], p2: pp[1], q: pp[2], angle }, text: None, style: self.doc.style.clone() });
                     self.draw_ent(painter, rect, &tmp(k), prev_col, solid, 1.0);
                 }
@@ -523,6 +523,32 @@ impl App {
             return;
         }
 
+        // gewählte Elemente ohne Befehl ziehen: die Auswahl wandert mit ihren Anschlüssen
+        if self.tool == Tool::None && self.held.is_none() && resp.drag_started_by(egui::PointerButton::Primary) {
+            if let Some(h) = ui.input(|i| i.pointer.press_origin()) {
+                let p = self.view.s2w(rect, h);
+                if self.on_selection(p, 8.0 / self.view.s) && (self.sel.len() > 1 || self.pick_text(p).is_none()) {
+                    self.grab_selection(p);
+                }
+            }
+        }
+        if self.drag_sel {
+            if self.tool != Tool::Move || self.pts.is_empty() {
+                // mit Esc abgebrochen
+                self.drag_sel = false;
+                self.set_tool(Tool::None);
+                return;
+            }
+            if let Some(h) = resp.interact_pointer_pos() {
+                let raw = self.view.s2w(rect, h);
+                self.compute_cursor(raw);
+            }
+            if resp.drag_stopped_by(egui::PointerButton::Primary) {
+                self.drag_sel = false;
+                self.drop_selection();
+            }
+            return;
+        }
         if movable && self.held.is_none() && resp.drag_started_by(egui::PointerButton::Primary) {
             if let Some(h) = ui.input(|i| i.pointer.press_origin()) {
                 if self.grab_text(self.view.s2w(rect, h)) {
@@ -598,6 +624,7 @@ impl App {
                 self.msg = self.prompt();
             } else {
                 self.tool = Tool::None;
+                self.sel.clear();
                 self.msg = self.prompt();
             }
         }

@@ -81,6 +81,8 @@ pub struct Settings {
     /// Streckfaktor des Strichmusters: klein = fein
     pub help_dash: f64,
 
+    /// Ändern: angeschlossene Linien und Maße mitziehen (Startzustand)
+    pub connect: bool,
     /// Linienfang beim Programmstart eingeschaltet
     pub line_snap: bool,
     /// Fangbereich um den Mauszeiger in Bildpunkten
@@ -144,6 +146,7 @@ impl Default for Settings {
             help_ltype: "DASHED".into(),
             help_width: 1.0,
             help_dash: 1.5,
+            connect: true,
             line_snap: true,
             snap_radius: 10.0,
             default_a3: false,

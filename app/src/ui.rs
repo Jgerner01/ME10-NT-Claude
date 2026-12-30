@@ -1,61 +1,12 @@
 use crate::app::*;
 use crate::model::*;
-use eframe::egui::{self, vec2, Align2, Color32, FontId, Key, Sense, Stroke};
-use std::path::PathBuf;
+use eframe::egui::{self, vec2, Align2, Color32, FontId, Key, Sense};
 
 impl App {
-    fn tool_button(&mut self, ui: &mut egui::Ui, t: Tool) {
-        let active = self.tool == t;
-        let (bg, fg) = if active { (Color32::from_rgb(0, 200, 0), Color32::BLACK) } else { (Color32::from_rgb(25, 25, 25), Color32::from_rgb(230, 230, 230)) };
-        let b = egui::Button::new(egui::RichText::new(t.label()).color(fg).size(13.0)).fill(bg).stroke(Stroke::new(1.0, Color32::from_gray(110))).min_size(vec2(ui.available_width(), 21.0));
-        if ui.add(b).clicked() {
-            self.set_tool(if active { Tool::None } else { t });
-        }
-    }
-
     fn menu_header(ui: &mut egui::Ui, text: &str) {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
         ui.painter().rect_filled(rect, 0.0, Color32::from_rgb(20, 40, 170));
         ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(13.0), Color32::WHITE);
-    }
-
-    fn action_button(ui: &mut egui::Ui, text: &str) -> bool {
-        let b = egui::Button::new(egui::RichText::new(text).color(Color32::BLACK).size(13.0)).fill(Color32::from_rgb(0, 170, 0)).stroke(Stroke::new(1.0, Color32::from_gray(110))).min_size(vec2(ui.available_width(), 21.0));
-        ui.add(b).clicked()
-    }
-
-    pub fn tools_panel(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-            Self::menu_header(ui, "ZEICHNEN");
-            for t in DRAW_TOOLS {
-                self.tool_button(ui, t);
-            }
-            Self::menu_header(ui, "BEMASSUNG");
-            for t in DIM_TOOLS {
-                self.tool_button(ui, t);
-            }
-            Self::menu_header(ui, "ÄNDERN");
-            for t in EDIT_TOOLS {
-                self.tool_button(ui, t);
-            }
-            ui.checkbox(&mut self.connect, "Anschlüsse mitziehen").on_hover_text("Angeschlossene Linien und Maße werden länger oder kürzer");
-            ui.checkbox(&mut self.keep_orig, "Original behalten").on_hover_text("Drehen, Spiegeln, Skalieren: als Kopie, das Original bleibt");
-            ui.checkbox(&mut self.multiple, "Mehrfach kopieren").on_hover_text("Kopieren: mehrere Ziele nacheinander (MULTIPLE)");
-            Self::menu_header(ui, "FENSTER");
-            if Self::action_button(ui, "Einpassen") {
-                self.zoom_fit();
-            }
-            if Self::action_button(ui, "Zoom +") {
-                self.zoom_by(1.5);
-            }
-            if Self::action_button(ui, "Zoom −") {
-                self.zoom_by(1.0 / 1.5);
-            }
-            if Self::action_button(ui, "Rückgängig") {
-                self.do_undo();
-            }
-        });
     }
 
     pub fn layer_panel(&mut self, ui: &mut egui::Ui) {
@@ -114,6 +65,8 @@ impl App {
         if i != 0 && ui.button("Layer löschen").clicked() {
             self.push_undo();
             self.doc.delete_layer(i);
+            // die Nummern der gewählten Elemente gelten nicht mehr
+            self.cancel();
             self.sel_layer = 0;
         }
     }
@@ -172,6 +125,23 @@ impl App {
                     self.do_redo();
                     ui.close();
                 }
+                ui.separator();
+                if ui.button("Alles auswählen").clicked() {
+                    self.select_all();
+                    ui.close();
+                }
+                if ui.button("Auswahl löschen").clicked() {
+                    self.erase_selection();
+                    ui.close();
+                }
+                if ui.button("Auswahl auf aktuellen Layer").clicked() {
+                    self.selection_to_layer();
+                    ui.close();
+                }
+                if ui.button("Auswahl in Linien auflösen").clicked() {
+                    self.explode_selection();
+                    ui.close();
+                }
             });
             ui.menu_button("Ansicht", |ui| {
                 if ui.button("Einpassen").clicked() {
@@ -183,16 +153,6 @@ impl App {
                 ui.checkbox(&mut self.snap_obj, "Objektfang");
                 ui.checkbox(&mut self.snap_line, "Linienfang");
                 ui.checkbox(&mut self.ortho, "Ortho");
-            });
-            ui.menu_button("Einstellungen", |ui| {
-                if ui.button("Alle Einstellungen …").clicked() {
-                    self.open_settings(crate::prefs_ui::Tab::General);
-                    ui.close();
-                }
-                if ui.button("Bemaßung / Text …").clicked() {
-                    self.open_settings(crate::prefs_ui::Tab::Dim);
-                    ui.close();
-                }
             });
             ui.menu_button("Hilfe", |ui| {
                 self.updater.menu_entry(ui);
@@ -215,9 +175,10 @@ impl App {
                 let c = std::mem::take(&mut self.cmd);
                 self.exec_cmd(&c);
                 r.request_focus();
-            } else if self.dlg.is_none() && self.prefs_edit.is_none() && self.title_edit.is_none() && self.field_edit.is_none() && ui.memory(|m| m.focused().is_none()) {
+            } else if self.prefs_edit.is_none() && self.title_edit.is_none() && self.field_edit.is_none() && ui.memory(|m| m.focused().is_none()) {
                 r.request_focus();
             }
+            self.cmd_focus = r.has_focus();
         });
         ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(format!("X {:>10.3}  Y {:>10.3}", self.cursor.x, self.cursor.y)).monospace());
@@ -242,80 +203,6 @@ impl App {
     }
 
     pub fn dialogs(&mut self, ctx: &egui::Context) {
-        let mut action: Option<(bool, PathBuf)> = None;
-        let mut close = false;
-        if let Some(d) = self.dlg.as_mut() {
-            let title = if d.save { "Speichern unter (DXF)" } else { "Öffnen (DXF oder ME10 MI)" };
-            egui::Window::new(title).collapsible(false).default_width(480.0).show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Ordner:");
-                    let mut s = d.dir.to_string_lossy().to_string();
-                    if ui.add(egui::TextEdit::singleline(&mut s).desired_width(360.0)).changed() {
-                        d.dir = PathBuf::from(s);
-                    }
-                    if ui.button("↑").clicked() {
-                        if let Some(p) = d.dir.parent() {
-                            d.dir = p.to_path_buf();
-                        }
-                    }
-                });
-                let mut dirs = vec![];
-                let mut files = vec![];
-                if let Ok(rd) = std::fs::read_dir(&d.dir) {
-                    for e in rd.flatten() {
-                        let name = e.file_name().to_string_lossy().to_string();
-                        let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
-                        if is_dir {
-                            dirs.push(name);
-                        } else {
-                            let ext = std::path::Path::new(&name).extension().map(|x| x.to_string_lossy().to_lowercase());
-                            let ok = matches!(ext.as_deref(), Some("dxf") | Some("mi")) || (!d.save && ext.is_none());
-                            if ok {
-                                files.push(name);
-                            }
-                        }
-                    }
-                }
-                dirs.sort_by_key(|s| s.to_lowercase());
-                files.sort_by_key(|s| s.to_lowercase());
-                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                    for dname in &dirs {
-                        if ui.selectable_label(false, format!("[{}]", dname)).clicked() {
-                            d.dir = d.dir.join(dname);
-                        }
-                    }
-                    for f in &files {
-                        if ui.selectable_label(d.name == *f, f).clicked() {
-                            d.name = f.clone();
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Datei:");
-                    ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(300.0));
-                    if ui.button(if d.save { "Speichern" } else { "Öffnen" }).clicked() && !d.name.trim().is_empty() {
-                        action = Some((d.save, d.dir.join(d.name.trim())));
-                    }
-                    if ui.button("Abbrechen").clicked() {
-                        close = true;
-                    }
-                });
-                if !d.msg.is_empty() {
-                    ui.label(&d.msg);
-                }
-            });
-        }
-        if let Some((save, p)) = action {
-            self.dlg = None;
-            if save {
-                self.save_to(p);
-            } else {
-                self.load(p)
-            }
-        } else if close {
-            self.dlg = None;
-        }
-
         if self.show_about {
             let mut open = true;
             let logo = self.logo.get_or_insert_with(|| {
@@ -341,9 +228,8 @@ impl eframe::App for App {
 
         let (esc, f3, f7, f8, undo) = ctx.input(|i| (i.key_pressed(Key::Escape), i.key_pressed(Key::F3), i.key_pressed(Key::F7), i.key_pressed(Key::F8), i.modifiers.command && i.key_pressed(Key::Z)));
         if esc {
-            if self.dlg.is_some() {
-                self.dlg = None;
-            } else if self.pts.is_empty() && self.picked.is_none() && self.dim_circ.is_none() && self.chain.is_none() && self.pending_text.is_none() && self.held.is_none() {
+            if self.pts.is_empty() && self.picked.is_none() && self.dim_circ.is_none() && self.chain.is_none() && self.pending_text.is_none() && self.held.is_none() {
+                self.cancel();
                 self.tool = Tool::None;
                 self.msg = self.prompt();
             } else {
@@ -360,16 +246,26 @@ impl eframe::App for App {
         if f8 {
             self.ortho = !self.ortho;
         }
-        if undo {
+        // Tasten für die Zeichnung nur, wenn gerade nirgends Text bearbeitet wird
+        let free = self.cmd.is_empty() && (self.cmd_focus || ctx.memory(|m| m.focused().is_none()));
+        if undo && free {
             self.do_undo();
         }
-        let (del, all) = ctx.input(|i| (i.key_pressed(Key::Delete), i.modifiers.command && i.key_pressed(Key::A)));
-        if del && !self.sel.is_empty() && self.tool != Tool::Erase {
+        let (del, all, redo, save) = ctx.input(|i| {
+            let ctrl = |k| i.modifiers.command && i.key_pressed(k);
+            (i.key_pressed(Key::Delete), ctrl(Key::A), ctrl(Key::Y), ctrl(Key::S))
+        });
+        if del && free && !self.sel.is_empty() && !self.drag_sel {
             self.erase_selection();
         }
-        if all && (self.tool == Tool::None || (self.tool.is_sel_tool() && !self.sel_done)) {
-            self.sel = (0..self.doc.ents.len()).filter(|i| self.doc.layers[self.doc.ents[*i].layer.min(self.doc.layers.len() - 1)].visible).collect();
-            self.msg = format!("{} Element(e) gewählt", self.sel.len());
+        if all && free {
+            self.select_all();
+        }
+        if redo && free {
+            self.do_redo();
+        }
+        if save {
+            self.save();
         }
 
         // screenshot mode: keep drawing, take the picture after ~120 frames

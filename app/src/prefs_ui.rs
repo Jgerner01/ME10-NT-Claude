@@ -11,7 +11,7 @@ use eframe::egui::{self, Color32, DragValue, FontFamily, Ui};
 use std::path::Path;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab {
     General,
     Sheet,
@@ -53,6 +53,7 @@ impl App {
         self.text_h = self.doc.style.text_size;
         self.grid_step = self.prefs.grid_step.max(0.1);
         self.snap_line = self.prefs.line_snap;
+        self.connect = self.prefs.connect;
         self.hatch_angle = self.prefs.hatch_angle;
         self.hatch_dist = self.prefs.hatch_dist.max(0.1);
         self.load_font();
@@ -136,6 +137,9 @@ impl App {
                     ui.add_space(4.0);
                     ui.checkbox(&mut edit.load_last, "Zuletzt benutzte Zeichnung beim Start laden");
                     egui::Grid::new("general").num_columns(2).show(ui, |ui| number(ui, "Rasterweite (mm in der Zeichnung)", &mut edit.grid_step, 0.1..=1000.0));
+                    ui.separator();
+                    ui.strong("Ändern");
+                    ui.checkbox(&mut edit.connect, "Anschluss: anliegende Linien und Maße mitziehen");
                     ui.separator();
                     ui.strong("Fang");
                     ui.checkbox(&mut edit.line_snap, "Linienfang: Punkte auf Linien und Rechteckseiten fangen");
@@ -304,6 +308,9 @@ impl App {
             }
             if (edit.hatch_angle, edit.hatch_dist) != (self.prefs.hatch_angle, self.prefs.hatch_dist) {
                 (self.hatch_angle, self.hatch_dist) = (edit.hatch_angle, edit.hatch_dist);
+            }
+            if edit.connect != self.prefs.connect {
+                self.connect = edit.connect;
             }
             if edit.line_snap != self.prefs.line_snap {
                 self.snap_line = edit.line_snap;

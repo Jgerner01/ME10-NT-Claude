@@ -18,6 +18,49 @@ pub struct Changes {
 }
 
 const EPS: f64 = 1e-6;
+/// Toleranz, mit der ein Linienende als an einer Kante anliegend gilt (gerundete Fremddaten)
+const TOUCH: f64 = 1e-4;
+
+/// Maßstabsfaktor: „2“, „0,5“, „1:2“, „2:1“, „1/2“ oder „150%“
+pub fn parse_factor(s: &str) -> Option<f64> {
+    let num = |t: &str| t.trim().replace(',', ".").parse::<f64>().ok();
+    let s = s.trim();
+    let k = if let Some(p) = s.strip_suffix('%') {
+        num(p)? / 100.0
+    } else if let Some((a, b)) = s.split_once(':').or_else(|| s.split_once('/')) {
+        num(a)? / num(b)?
+    } else {
+        num(s)?
+    };
+    (k.is_finite() && k > 0.0).then_some(k)
+}
+
+/// Bewegte Kante: alte und neue Lage
+struct Edge {
+    a: V,
+    b: V,
+    na: V,
+    nb: V,
+}
+
+/// Ein Linienende `p`, das mitten auf einer bewegten Kante anliegt, wandert in seiner eigenen Richtung
+/// bis zur neuen Lage der Kante: Die Linie wird länger oder kürzer, ihre Richtung bleibt.
+fn slide(p: V, dirs: &[V], edges: &[Edge]) -> Option<V> {
+    for e in edges.iter().filter(|e| seg_dist(p, e.a, e.b) < TOUCH) {
+        let along = e.nb - e.na;
+        for d in dirs.iter().filter(|d| d.len() > EPS).map(|d| d.norm()) {
+            let det = d.cross(along);
+            if det.abs() < 1e-6 * along.len() {
+                continue;
+            }
+            let on_edge = (e.na - p).cross(d) / det;
+            if (-EPS..=1.0 + EPS).contains(&on_edge) {
+                return Some(p + d * ((e.na - p).cross(along) / det));
+            }
+        }
+    }
+    None
+}
 
 impl App {
     fn visible(&self, e: &Ent) -> bool {
@@ -36,15 +79,15 @@ impl App {
                 format!("{}: Elemente anklicken oder Fenster aufziehen (links→rechts = ganz im Fenster, rechts→links = berührt) – {} gewählt, Enter = fertig", t.label(), self.sel.len())
             };
         }
-        match t {
+        let text = match t {
             Tool::Move => if n == 0 { "Verschieben: Bezugspunkt wählen".into() } else { "Verschieben: Zielpunkt wählen (oder @dx,dy eintippen)".into() },
             Tool::Copy => if n == 0 { "Kopieren: Bezugspunkt wählen".into() } else { "Kopieren: Zielpunkt wählen (weitere Kopien möglich, Enter/rechte Maustaste = Ende)".into() },
             Tool::Rotate => if n == 0 { "Drehen: Drehpunkt wählen".into() } else { "Drehen: Winkel in Grad eintippen oder Richtung wählen".into() },
             Tool::Mirror => if n == 0 { "Spiegeln: ersten Punkt der Spiegelachse wählen".into() } else { "Spiegeln: zweiten Punkt der Spiegelachse wählen".into() },
             Tool::Scale => match n {
-                0 => "Skalieren: Basispunkt wählen".into(),
-                1 => "Skalieren: Faktor eintippen oder Bezugspunkt wählen".into(),
-                _ => "Skalieren: neuen Punkt wählen".into(),
+                0 => "Maßstab: Nullpunkt wählen (dieser Punkt bleibt fest, auch x;y eintippbar)".into(),
+                1 => "Maßstab: Faktor eintippen (2 / 0,5 / 1:2 / 150%) oder Bezugspunkt wählen".into(),
+                _ => "Maßstab: neue Lage des Bezugspunkts wählen".into(),
             },
             Tool::Stretch => if n == 0 { "Strecken: Bezugspunkt wählen".into() } else { "Strecken: Zielpunkt wählen".into() },
             Tool::Offset => if self.picked.is_none() { "Parallel: Linie, Kreis oder Bogen anklicken (Abstand vorher eintippen möglich)".into() } else { "Parallel: Seite bzw. Punkt wählen, durch den die Parallele geht".into() },
@@ -55,7 +98,16 @@ impl App {
             Tool::HatchAuto => "Schraffur: geschlossene Kontur (Polylinie, Rechteck oder Kreis) anklicken".into(),
             Tool::ZoomWin => if n == 0 { "Zoom: erste Fensterecke wählen".into() } else { "Zoom: gegenüberliegende Fensterecke wählen".into() },
             _ => String::new(),
+        };
+        // eingeschaltete Optionen anzeigen, damit sie nicht unbemerkt weiterwirken
+        let mut notes = vec![];
+        if matches!(t, Tool::Move | Tool::Copy | Tool::Stretch) && self.axis != 0 {
+            notes.push(if self.axis == 1 { "nur waagerecht" } else { "nur senkrecht" });
         }
+        if matches!(t, Tool::Move | Tool::Rotate | Tool::Mirror | Tool::Scale) && self.keep_orig {
+            notes.push("Original bleibt");
+        }
+        if notes.is_empty() { text } else { format!("{text} [{}]", notes.join(", ")) }
     }
 
     // ------------------------------------------------------------ selection
@@ -95,7 +147,98 @@ impl App {
         self.msg = if self.tool == Tool::Stretch && self.sel.is_empty() { "Im Fenster liegt nichts".into() } else { self.prompt() };
     }
 
+    /// Alles Sichtbare außer Hilfslinien wählen
+    pub fn select_all(&mut self) {
+        if !(self.tool == Tool::None || (self.tool.is_sel_tool() && self.tool != Tool::Stretch && !self.sel_done)) {
+            self.set_tool(Tool::None);
+        }
+        self.sel = (0..self.doc.ents.len()).filter(|i| self.visible(&self.doc.ents[*i]) && !self.doc.is_help(&self.doc.ents[*i])).collect();
+        self.msg = self.prompt();
+    }
+
+    /// Mitte der gewählten Elemente (Maße zählen nur, wenn nichts anderes gewählt ist)
+    pub fn sel_center(&self) -> Option<V> {
+        let bounds = |dims: bool| {
+            let pts: Vec<V> = self.sel.iter().filter_map(|i| self.doc.ents.get(*i)).filter(|e| dims || !matches!(e.kind, Kind::Dim(_))).flat_map(|e| e.outline()).flatten().collect();
+            let first = *pts.first()?;
+            let (lo, hi) = pts.iter().fold((first, first), |(lo, hi), p| (v(lo.x.min(p.x), lo.y.min(p.y)), v(hi.x.max(p.x), hi.y.max(p.y))));
+            Some(lo.mid(hi))
+        };
+        bounds(false).or_else(|| bounds(true))
+    }
+
+    /// Option „Mitte“: Drehpunkt bzw. Nullpunkt ist die Mitte der Auswahl
+    pub fn auto_base(&mut self) {
+        if self.base_center && self.sel_done && self.pts.is_empty() && matches!(self.tool, Tool::Rotate | Tool::Scale) {
+            self.pts.extend(self.sel_center());
+        }
+    }
+
+    /// Gewählte Elemente auf den aktuellen Layer legen
+    pub fn selection_to_layer(&mut self) {
+        if self.sel.is_empty() {
+            self.msg = "Zuerst Elemente wählen (AUSWAHL), dann AUF LAYER".into();
+            return;
+        }
+        self.push_undo();
+        let layer = self.doc.cur_layer;
+        for &i in &self.sel {
+            if let Some(e) = self.doc.ents.get_mut(i) {
+                e.layer = layer;
+            }
+        }
+        self.msg = format!("{} Element(e) auf Layer „{}“ gelegt", self.sel.len(), self.doc.layers[layer].name);
+    }
+
+    /// Gewählte Rechtecke und Polylinien in einzelne Linien auflösen
+    pub fn explode_selection(&mut self) {
+        let mut idx: Vec<usize> = self.sel.iter().copied().filter(|i| self.doc.ents.get(*i).is_some_and(|e| matches!(e.kind, Kind::Poly { .. }))).collect();
+        if idx.is_empty() {
+            self.msg = "Zuerst Rechtecke oder Polylinien wählen (AUSWAHL), dann AUFLÖSEN".into();
+            return;
+        }
+        self.push_undo();
+        idx.sort_unstable();
+        idx.dedup();
+        let mut lines = vec![];
+        for &i in idx.iter().rev() {
+            let e = self.doc.ents.remove(i);
+            lines.extend(crate::helpline::segments(&e.kind).into_iter().map(|(a, b)| Ent { kind: Kind::Line { a, b }, ..e.clone() }));
+        }
+        self.cancel();
+        self.tool = Tool::None;
+        self.msg = format!("{} Element(e) in {} Linien aufgelöst", idx.len(), lines.len());
+        self.doc.ents.extend(lines);
+    }
+
+    /// Liegt `p` auf einem gewählten Element?
+    pub fn on_selection(&self, p: V, tol: f64) -> bool {
+        self.sel.iter().filter_map(|i| self.doc.ents.get(*i)).any(|e| e.dist_to(p) <= tol)
+    }
+
+    /// Auswahl mit gedrückter Maustaste verschieben: aufnehmen
+    pub fn grab_selection(&mut self, press: V) {
+        self.compute_cursor(press);
+        self.tool = Tool::Move;
+        self.sel_done = true;
+        self.pts = vec![self.cursor];
+        self.drag_sel = true;
+    }
+
+    /// Auswahl absetzen; sie bleibt für weitere Schritte gewählt
+    pub fn drop_selection(&mut self) {
+        let sel = self.sel.clone();
+        if self.pts.len() == 1 && self.constrain(self.cursor - self.pts[0]).len() > EPS {
+            self.modify_click(self.cursor);
+        }
+        self.cancel();
+        self.tool = Tool::None;
+        self.sel = sel;
+        self.msg = self.prompt();
+    }
+
     pub fn erase_selection(&mut self) {
+
         if self.sel.is_empty() {
             return;
         }
@@ -116,25 +259,70 @@ impl App {
 
     // ------------------------------------------------------------ the change itself
 
-    fn connected(&self, moved: &[V], f: &dyn Fn(V) -> V, ch: &mut Changes) {
+    /// Nicht gewählte Elemente nachführen: Punkte, die mit einem bewegten Punkt zusammenfallen, gehen mit;
+    /// Enden, die mitten auf einer bewegten Kante anliegen, werden verlängert oder verkürzt.
+    /// Maße, deren Messpunkte alle mitgehen, wandern als Ganzes samt Maßlinie (`xf`).
+    fn connected(&self, moved: &[(V, V)], edges: &[Edge], xf: Xf, ch: &mut Changes) {
         if moved.is_empty() {
             return;
         }
-        for (j, e) in self.doc.ents.iter().enumerate() {
-            if self.sel.contains(&j) || !e.connectable() || !self.visible(e) {
-                continue;
-            }
-            let vs = e.vertices();
-            let mut e2 = e.clone();
-            let mut changed = false;
-            for (k, p) in vs.iter().enumerate() {
-                if moved.iter().any(|m| m.dist(*p) < EPS) {
-                    e2.set_vertex(k, f(*p));
-                    changed = true;
+        let find = |list: &[(V, V)], p: V| list.iter().find(|m| m.0.dist(p) < EPS).map(|m| m.1);
+        let mut follow: Vec<(V, V)> = vec![];
+        // erst Linien und Linienzüge, danach Maße und Schraffuren, die an deren Punkten hängen
+        for second in [false, true] {
+            for (j, e) in self.doc.ents.iter().enumerate() {
+                let dependent = matches!(e.kind, Kind::Dim(_) | Kind::Hatch { .. });
+                if dependent != second || !e.connectable() || self.sel.contains(&j) || !self.visible(e) || self.doc.is_help(e) {
+                    continue;
                 }
-            }
-            if changed {
-                ch.replace.push((j, e2));
+                let vs = e.vertices();
+                let n = vs.len();
+                let mut e2 = e.clone();
+                let mut changed = false;
+                for (k, p) in vs.iter().enumerate() {
+                    let dirs: Vec<V> = match &e.kind {
+                        Kind::Line { .. } => vec![vs[1 - k] - *p],
+                        Kind::Poly { closed, .. } => {
+                            let prev = (k > 0 || *closed).then(|| vs[(k + n - 1) % n] - *p);
+                            let next = (k + 1 < n || *closed).then(|| vs[(k + 1) % n] - *p);
+                            prev.into_iter().chain(next).collect()
+                        }
+                        Kind::Dim(Dim { kind: DimKind::Linear { angle, .. }, .. }) if k < 2 => vec![V::from_angle(*angle)],
+                        _ => vec![],
+                    };
+                    let to = find(moved, *p).or_else(|| if second { find(&follow, *p) } else { None }).or_else(|| {
+                        let to = slide(*p, &dirs, edges)?;
+                        if !second {
+                            follow.push((*p, to));
+                        }
+                        Some(to)
+                    });
+                    if let Some(to) = to.filter(|to| to.dist(*p) > 1e-9) {
+                        e2.set_vertex(k, to);
+                        changed = true;
+                    }
+                }
+                if let (true, Kind::Dim(d)) = (changed, &e.kind) {
+                    let count = d.defining_points().len() - 1; // ohne die Lage der Maßlinie
+                    let (old, new) = (&vs[..count], e2.vertices());
+                    let shift = new[0] - old[0];
+                    let goes = |p: V| find(moved, p).is_some() || edges.iter().any(|e| seg_dist(p, e.a, e.b) < TOUCH);
+                    // Winkelmaß: Scheitel und ein Schenkel gehen mit, der andere Punkt hängt an nichts Stehendem
+                    let held = |p: V| self.doc.ents.iter().enumerate().any(|(i, o)| i != j && !self.sel.contains(&i) && !matches!(o.kind, Kind::Dim(_) | Kind::Hatch { .. }) && o.vertices().iter().any(|q| q.dist(p) < EPS));
+                    let angle = matches!(d.kind, DimKind::Angle { .. }) && goes(old[0]) && (goes(old[1]) || goes(old[2])) && old[1..].iter().all(|p| goes(*p) || !held(*p));
+                    let whole = if angle || old.iter().all(|p| find(moved, *p).is_some()) {
+                        Some(xf)
+                    } else {
+                        (shift.len() > EPS && old.iter().zip(&new).all(|(p, q)| (*q - *p).dist(shift) < EPS)).then_some(Xf::Move(shift))
+                    };
+                    if let Some(xf) = whole {
+                        e2 = e.clone();
+                        e2.transform(xf);
+                    }
+                }
+                if changed {
+                    ch.replace.push((j, e2));
+                }
             }
         }
     }
@@ -151,15 +339,18 @@ impl App {
                     }
                 } else {
                     let mut moved = vec![];
+                    let mut edges = vec![];
                     for &i in &self.sel {
                         let mut e = self.doc.ents[i].clone();
-                        moved.extend(e.vertices());
+                        if !self.doc.is_help(&e) {
+                            moved.extend(e.vertices().into_iter().map(|p| (p, xf.pt(p))));
+                            edges.extend(crate::helpline::segments(&e.kind).into_iter().filter(|(a, b)| a.dist(*b) > EPS).map(|(a, b)| Edge { a, b, na: xf.pt(a), nb: xf.pt(b) }));
+                        }
                         e.transform(*xf);
                         ch.replace.push((i, e));
                     }
                     if *connect {
-                        let xf = *xf;
-                        self.connected(&moved, &move |p| xf.pt(p), &mut ch);
+                        self.connected(&moved, &edges, *xf, &mut ch);
                     }
                 }
             }
@@ -172,7 +363,7 @@ impl App {
                     for (k, p) in e.vertices().iter().enumerate() {
                         if inside(*p) {
                             e.set_vertex(k, *p + *d);
-                            moved.push(*p);
+                            moved.push((*p, *p + *d));
                             changed = true;
                         }
                     }
@@ -180,10 +371,9 @@ impl App {
                         ch.replace.push((i, e));
                     }
                 }
-                let dd = *d;
                 // elements outside the window that touch a moved point follow as well
                 let mut extra = Changes::default();
-                self.connected(&moved, &move |p| p + dd, &mut extra);
+                self.connected(&moved, &[], Xf::Move(*d), &mut extra);
                 ch.replace.extend(extra.replace);
             }
         }
@@ -481,6 +671,7 @@ impl App {
                 } else {
                     self.sel_done = true;
                     self.pts.clear();
+                    self.auto_base();
                 }
             } else {
                 self.cancel();
@@ -528,6 +719,94 @@ mod tests {
         assert_eq!((p, q), (v(0.0, 0.0), v(120.0, 0.0)), "bottom line got longer");
         let Kind::Line { a: p, b: q } = a.doc.ents[2].kind.clone() else { panic!() };
         assert_eq!((p, q), (v(120.0, 50.0), v(0.0, 50.0)), "top line got longer");
+    }
+
+    #[test]
+    fn lines_touching_a_moved_edge_get_longer_in_their_own_direction() {
+        let mut a = App::new(None, None);
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| Ent { layer: 0, color: None, width: None, kind: Kind::Poly { pts: vec![v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)], closed: true } };
+        // Seitenwand, anliegender Boden als Rechteck, eine anliegende Linie und das Maß des Bodens
+        a.doc.ents = vec![rect(500.0, 0.0, 519.0, 700.0), rect(0.0, 300.0, 500.0, 319.0), line(v(0.0, 100.0), v(500.0, 100.0))];
+        let kind = DimKind::Linear { p1: v(0.0, 300.0), p2: v(500.0, 300.0), q: v(0.0, 250.0), angle: 0.0 };
+        a.doc.ents.push(Ent { layer: 0, color: None, width: None, kind: Kind::Dim(Dim { kind, text: None, style: DimStyle::default(), text_at: None }) });
+        a.sel = vec![0];
+        a.apply(Op::Xf { xf: Xf::Move(v(80.0, 20.0)), copy: false, connect: true });
+        assert_eq!(a.doc.ents[1].vertices(), vec![v(0.0, 300.0), v(580.0, 300.0), v(580.0, 319.0), v(0.0, 319.0)]);
+        assert_eq!(a.doc.ents[2].vertices(), vec![v(0.0, 100.0), v(580.0, 100.0)]);
+        let Kind::Dim(d) = &a.doc.ents[3].kind else { panic!() };
+        assert_eq!(d.value(), 580.0);
+        // sind beide Messpunkte dabei, geht das ganze Maß samt Maßlinie mit
+        a.sel = vec![1];
+        a.apply(Op::Xf { xf: Xf::Move(v(0.0, 40.0)), copy: false, connect: true });
+        assert_eq!(a.doc.ents[3].vertices(), vec![v(0.0, 340.0), v(580.0, 340.0), v(0.0, 290.0)]);
+        a.sel = vec![0];
+        // ohne „Anschluss“ bleibt der Rest stehen
+        a.apply(Op::Xf { xf: Xf::Move(v(-80.0, 0.0)), copy: false, connect: false });
+        assert_eq!(a.doc.ents[2].vertices()[1], v(580.0, 100.0));
+    }
+
+    #[test]
+    fn selection_is_scaled_about_a_chosen_origin() {
+        let mut a = app4();
+        a.select_all();
+        a.set_tool(Tool::Scale);
+        a.exec_cmd("100;0");
+        a.exec_cmd("1:2");
+        assert_eq!(a.doc.ents[0].vertices(), vec![v(50.0, 0.0), v(100.0, 0.0)]);
+        // Dezimalkomma ist hier eine Zahl, kein Punkt; Nullpunkt = Mitte der Auswahl
+        a.select_all();
+        a.base_center = true;
+        a.set_tool(Tool::Scale);
+        a.exec_cmd("0,5");
+        assert_eq!(a.doc.ents[0].vertices(), vec![v(62.5, 6.25), v(87.5, 6.25)]);
+        assert_eq!((parse_factor("150%"), parse_factor("2:1"), parse_factor("1:0"), parse_factor("0")), (Some(1.5), Some(2.0), None, None));
+    }
+
+    #[test]
+    fn selection_is_dragged_exploded_and_put_on_a_layer() {
+        let mut a = App::new(None, None);
+        a.view.s = 1.0;
+        a.snap_obj = false;
+        a.doc.ents = vec![Ent { layer: 0, color: None, width: None, kind: Kind::Poly { pts: vec![v(0.0, 0.0), v(100.0, 0.0), v(100.0, 50.0), v(0.0, 50.0)], closed: true } }, line(v(300.0, 0.0), v(300.0, 50.0))];
+        a.sel = vec![0, 1];
+        assert!(a.on_selection(v(50.0, 1.0), 8.0));
+        a.grab_selection(v(50.0, 0.0));
+        a.compute_cursor(v(60.0, 5.0));
+        a.drop_selection();
+        assert_eq!((a.tool, a.sel.len(), a.doc.ents[1].vertices()[0]), (Tool::None, 2, v(310.0, 5.0)));
+        a.doc.cur_layer = a.doc.layer_index("Korpus");
+        a.selection_to_layer();
+        a.explode_selection();
+        assert_eq!(a.doc.ents.len(), 5);
+        assert!(a.doc.ents.iter().all(|e| matches!(e.kind, Kind::Line { .. }) && e.layer == a.doc.cur_layer));
+    }
+
+    #[test]
+    fn every_menu_cell_does_something_once() {
+        use crate::menu::{main_menu, sub_menu, Act, Row, Style};
+        for id in [MenuId::Erstell, MenuId::Bemassen, MenuId::Schraffur, MenuId::Text, MenuId::Datei, MenuId::Aendern, MenuId::Hilf] {
+            let mut cells = main_menu();
+            for row in sub_menu(id).1.into_iter().chain(crate::menu::window_menu()) {
+                if let Row::Two(a, b) = row {
+                    cells.extend([a, b]);
+                }
+            }
+            cells.retain(|c| c.style != Style::Empty);
+            for (i, c) in cells.iter().enumerate() {
+                assert!(c.act != Act::None, "{} ist nicht belegt", c.label);
+                assert!(c.act == Act::Center || cells[..i].iter().all(|d| d.act != c.act), "{} ist doppelt", c.label);
+            }
+        }
+    }
+
+    #[test]
+    fn an_angle_dimension_moves_with_its_corner() {
+        let mut a = app4();
+        let kind = DimKind::Angle { vtx: v(0.0, 0.0), p1: v(40.0, 0.0), p2: v(30.0, 30.0), q: v(30.0, 8.0) };
+        a.doc.ents.push(Ent { layer: 0, color: None, width: None, kind: Kind::Dim(Dim { kind, text: None, style: DimStyle::default(), text_at: None }) });
+        a.sel = vec![0, 1, 2, 3];
+        a.apply(Op::Xf { xf: Xf::Move(v(10.0, 5.0)), copy: false, connect: true });
+        assert_eq!(a.doc.ents[4].vertices(), vec![v(10.0, 5.0), v(50.0, 5.0), v(40.0, 35.0), v(40.0, 13.0)]);
     }
 
     #[test]

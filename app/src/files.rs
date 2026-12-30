@@ -311,7 +311,7 @@ impl App {
         }
         if let Some(what) = self.pending {
             let mut answer = None;
-            egui::Modal::new(egui::Id::new("unsaved")).show(ctx, |ui| {
+            egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
                 ui.label("Die aktuelle Zeichnung ist noch nicht (als DXF) gespeichert.");
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {

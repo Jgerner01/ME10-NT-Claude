@@ -154,7 +154,7 @@ impl App {
             Field::Author => "Ersteller",
         };
         // über dem angeklickten Feld, damit es sichtbar bleibt
-        egui::Window::new(title).id(egui::Id::new("field")).collapsible(false).resizable(false).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(at - egui::vec2(0.0, 20.0)).show(ctx, |ui| {
+        egui::Window::new(title).id(egui::Id::unique("field")).collapsible(false).resizable(false).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(at - egui::vec2(0.0, 20.0)).show(ctx, |ui| {
             egui::Grid::new("field_grid").num_columns(2).show(ui, |ui| {
                 let mut row = |ui: &mut egui::Ui, label: &str, value: &mut String, focus: bool| {
                     ui.label(label);

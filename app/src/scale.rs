@@ -174,7 +174,7 @@ impl App {
 
     pub fn scale_question(&mut self, ctx: &egui::Context) {
         let Some(factor) = self.pending_scale else { return };
-        egui::Modal::new(egui::Id::new("rescale")).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("rescale")).show(ctx, |ui| {
             ui.label("Vorhandene Texte und Schraffuren an den neuen Maßstab anpassen?");
             ui.label("Ja: Sie bleiben auf dem Papier gleich groß.");
             ui.horizontal(|ui| {

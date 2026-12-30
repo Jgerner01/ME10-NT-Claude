@@ -107,6 +107,20 @@ Werden seine Elemente gelöscht, erscheint wieder der automatische Rahmen. Code:
 - **Texte:** Mit dem Werkzeug *Text* einen vorhandenen Text anklicken: Er hängt an der Maus, das Mausrad wählt die
   Höhe (1,8 / 2,5 / 3,5 / 5 / 7 / 10 / 14 / 20 mm, einstellbar), der nächste Klick setzt ihn ab. Code: `src/interact.rs`.
 
+## Ändern
+
+- **Auswählen:** Ohne Befehl (*AUSWAHL*) Elemente anklicken oder ein Fenster aufziehen (links→rechts = ganz im Fenster,
+  rechts→links = berührt). *ALLES* oder `Strg+A` wählt alles außer Hilfslinien, Rechtsklick oder *Aufheben* hebt auf.
+- **Verschieben:** Ein gewähltes Element mit gedrückter Maustaste ziehen – die ganze Auswahl wandert mit. Genau geht es
+  mit *BEWEGEN* über Bezugs- und Zielpunkt oder `@dx,dy`.
+- **Anschluss:** Punkte, die mit einem bewegten Punkt zusammenfallen, gehen mit. Linien und Rechtecke, die mitten auf
+  einer bewegten Kante anliegen, werden in ihrer Richtung länger oder kürzer; Maße folgen.
+- **MASSSTAB:** Auswahl, Nullpunkt (bleibt fest; Klick, `x;y` oder *Mitte*), dann Faktor `2`, `0,5`, `1:2`, `150%`
+  oder zwei Bezugspunkte. Maße zeigen danach die neuen Werte.
+- **AUFLÖSEN** macht aus Rechtecken und Polylinien einzelne Linien, **AUF LAYER** legt die Auswahl auf den aktuellen Layer.
+
+Code: `src/modify.rs`.
+
 ## Fang
 
 *Fang (F3)* fängt End-, Mittel- und Schnittpunkte. Der *Linienfang* (Häkchen daneben, Kurzbefehl `LF`) fängt zusätzlich

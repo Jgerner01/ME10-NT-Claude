@@ -128,7 +128,7 @@ impl Tool {
             Tool::Copy => "Kopieren",
             Tool::Rotate => "Drehen",
             Tool::Mirror => "Spiegeln",
-            Tool::Scale => "Skalieren",
+            Tool::Scale => "Maßstab",
             Tool::Stretch => "Strecken",
             Tool::Offset => "Parallel",
             Tool::Trim => "Stutzen",
@@ -157,10 +157,6 @@ impl Tool {
     }
 }
 
-pub const DRAW_TOOLS: [Tool; 10] = [Tool::Line, Tool::Rect, Tool::Poly, Tool::Circle, Tool::Circle2P, Tool::Circle3P, Tool::Arc3, Tool::ArcCSE, Tool::Text, Tool::Hatch];
-pub const DIM_TOOLS: [Tool; 7] = [Tool::DimH, Tool::DimV, Tool::DimAl, Tool::DimChain, Tool::DimRad, Tool::DimDia, Tool::DimAng];
-pub const EDIT_TOOLS: [Tool; 10] = [Tool::Erase, Tool::Move, Tool::Copy, Tool::Rotate, Tool::Mirror, Tool::Scale, Tool::Stretch, Tool::Offset, Tool::Trim, Tool::Extend];
-
 // ------------------------------------------------------------------ view
 
 #[derive(Clone, Copy)]
@@ -176,13 +172,6 @@ impl View {
     pub fn s2w(&self, rect: egui::Rect, p: egui::Pos2) -> V {
         v(self.c.x + (p.x - rect.center().x) as f64 / self.s, self.c.y - (p.y - rect.center().y) as f64 / self.s)
     }
-}
-
-pub struct FileDlg {
-    pub dir: PathBuf,
-    pub name: String,
-    pub save: bool,
-    pub msg: String,
 }
 
 pub struct App {
@@ -209,7 +198,6 @@ pub struct App {
     /// der Fangpunkt liegt irgendwo auf einer Linie (kein ausgezeichneter Punkt)
     pub snap_on_line: bool,
     pub file: Option<PathBuf>,
-    pub dlg: Option<FileDlg>,
     /// DXF-Stand beim letzten Laden/Speichern
     pub saved: Vec<u8>,
     /// zuletzt geladene oder gespeicherte Datei (auch MI)
@@ -270,6 +258,12 @@ pub struct App {
     pub multiple: bool,
     pub connect: bool,
     pub keep_orig: bool,
+    /// Drehen und Maßstab um die Mitte der Auswahl
+    pub base_center: bool,
+    /// die Auswahl wird gerade mit gedrückter Taste gezogen
+    pub drag_sel: bool,
+    /// die Eingabezeile hat den Tastaturfokus
+    pub cmd_focus: bool,
     // ME10 style menu state
     pub menu: MenuId,
     pub dim_orient: Tool,
@@ -309,7 +303,6 @@ impl App {
             snap_mark: None,
             snap_on_line: false,
             file: None,
-            dlg: None,
             saved: Vec::new(),
             source: None,
             pending: None,
@@ -359,6 +352,9 @@ impl App {
             multiple: true,
             connect: true,
             keep_orig: false,
+            base_center: false,
+            drag_sel: false,
+            cmd_focus: true,
             menu: MenuId::Erstell,
             dim_orient: Tool::DimAl,
             axis: 0,
@@ -432,6 +428,7 @@ impl App {
         } else if t == Tool::None {
             self.sel = keep;
         }
+        self.auto_base();
         self.msg = self.prompt();
     }
 
@@ -440,7 +437,8 @@ impl App {
     pub fn prompt(&self) -> String {
         let n = self.pts.len();
         match self.tool {
-            Tool::None => "Befehl wählen oder eintippen".to_string(),
+            Tool::None if !self.sel.is_empty() => format!("{} Element(e) gewählt: mit der Maus ziehen oder Befehl wählen (Entf löscht, Rechtsklick hebt auf)", self.sel.len()),
+            Tool::None => "Befehl wählen oder eintippen; Elemente anklicken oder Fenster aufziehen = auswählen".to_string(),
             Tool::Line => if n == 0 { "Linie: Startpunkt wählen".into() } else { "Linie: nächsten Punkt wählen (Ende mit rechter Maustaste)".into() },
             Tool::Rect => if n == 0 { "Rechteck: erste Ecke".into() } else { "Rechteck: gegenüberliegende Ecke".into() },
             Tool::Poly => if n == 0 { "Polylinie: Startpunkt".into() } else { "Polylinie: nächster Punkt (Enter = fertig, C = schließen)".into() },
@@ -534,6 +532,16 @@ impl App {
         }
     }
 
+    /// Richtung einer Maßkette: gewählte Maßrichtung, bei „Parallel“ die überwiegende Richtung der Punkte
+    pub fn chain_angle(&self, d: V) -> f64 {
+        match self.dim_orient {
+            Tool::DimH => 0.0,
+            Tool::DimV => PI / 2.0,
+            _ if d.x.abs() >= d.y.abs() => 0.0,
+            _ => PI / 2.0,
+        }
+    }
+
     pub fn add_kinds(&mut self, kinds: Vec<Kind>) {
         self.push_undo();
         for k in kinds {
@@ -619,7 +627,7 @@ impl App {
                     self.pts.push(p);
                     if self.pts.len() == 3 {
                         let d = self.pts[1] - self.pts[0];
-                        let angle = if d.x.abs() >= d.y.abs() { 0.0 } else { PI / 2.0 };
+                        let angle = self.chain_angle(d);
                         let q = self.pts[2];
                         let st = self.doc.style.clone();
                         let k = Kind::Dim(Dim { text_at: None, kind: DimKind::Linear { p1: self.pts[0], p2: self.pts[1], q, angle }, text: self.dim_text_opt(), style: st });
@@ -746,7 +754,16 @@ impl App {
                 },
             }
             if num.is_some() || matches!(kind, Input::Prefix | Input::Postfix | Input::DimText) {
-                self.msg = format!("{:?} gesetzt: {}", kind, s);
+                let label = match kind {
+                    Input::Prefix => "Präfix",
+                    Input::Postfix => "Postfix",
+                    Input::DimText => "Maßtext",
+                    Input::TextSize => "Texthöhe",
+                    Input::TextAngle => "Textwinkel",
+                    Input::HatchAngle => "Schraffurwinkel",
+                    Input::HatchDist => "Schraffurabstand",
+                };
+                self.msg = format!("{label} gesetzt: {s}");
             }
             return;
         }
@@ -761,6 +778,19 @@ impl App {
         }
         if s.is_empty() {
             self.finish();
+            return;
+        }
+        // hier wird eine Zahl erwartet: „0,5“ ist ein Dezimalbruch, kein Punkt
+        let scaling = self.tool == Tool::Scale && self.sel_done && self.pts.len() == 1;
+        let number = if scaling {
+            crate::modify::parse_factor(&s)
+        } else if (self.tool == Tool::Rotate && self.sel_done && self.pts.len() == 1) || matches!(self.tool, Tool::Offset | Tool::HelpAngle | Tool::HelpPar) {
+            s.replace(',', ".").parse().ok()
+        } else {
+            None
+        };
+        if let Some(x) = number {
+            self.on_number(x);
             return;
         }
         let up = s.to_uppercase();
@@ -783,13 +813,13 @@ impl App {
             "BEMD" | "DURCHMESSER" => Some(Tool::DimDia),
             "BEMW" | "WINKEL" => Some(Tool::DimAng),
             "DEL" | "LOESCHEN" | "LÖSCHEN" | "E" | "ERASE" => Some(Tool::Erase),
-            "M" | "MOVE" | "VERSCHIEBEN" => Some(Tool::Move),
+            "M" | "MOVE" | "VERSCHIEBEN" | "BEWEGEN" => Some(Tool::Move),
             "CP" | "COPY" | "KOPIEREN" => Some(Tool::Copy),
             "RO" | "DREHEN" | "ROTATE" => Some(Tool::Rotate),
             "MI" | "SPIEGELN" | "MIRROR" => Some(Tool::Mirror),
-            "SK" | "SKALIEREN" | "SCALE" => Some(Tool::Scale),
-            "ST" | "STRECKEN" | "STRETCH" => Some(Tool::Stretch),
-            "PA" | "PARALLEL" | "OFFSET" => Some(Tool::Offset),
+            "SK" | "SKALIEREN" | "SCALE" | "MASSSTAB" | "MASSTAB" => Some(Tool::Scale),
+            "ST" | "STRECKEN" | "DEHNEN" | "STRETCH" => Some(Tool::Stretch),
+            "PA" | "PARALLEL" | "ÄHNLICH" | "KONZENTRISCH" | "OFFSET" => Some(Tool::Offset),
             "HL" | "HILFSLINIE" => Some(Tool::HelpCross),
             "HW" => Some(Tool::HelpH),
             "HS" => Some(Tool::HelpV),
@@ -807,9 +837,12 @@ impl App {
         }
         match up.as_str() {
             "C" => self.close_poly(),
-            "U" | "UNDO" | "ZURUECK" => self.do_undo(),
-            "REDO" => self.do_redo(),
-            "Z" | "ZOOM" | "EINPASSEN" | "ALLES" => self.zoom_fit(),
+            "U" | "UNDO" | "ZURUECK" | "ZURÜCK" => self.do_undo(),
+            "REDO" | "WIEDERHOLEN" => self.do_redo(),
+            "Z" | "ZOOM" | "EINPASSEN" => self.zoom_fit(),
+            "ALLES" => self.select_all(),
+            "AUFLÖSEN" | "AUFLOESEN" => self.explode_selection(),
+            "AUFLAYER" => self.selection_to_layer(),
             "RASTER" | "GRID" => self.show_grid = !self.show_grid,
             "FANG" | "SNAP" => self.snap_obj = !self.snap_obj,
             "LF" | "LINIENFANG" => self.snap_line = !self.snap_line,

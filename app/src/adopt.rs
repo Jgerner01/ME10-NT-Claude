@@ -140,7 +140,7 @@ impl App {
         let name = self.frame_layer_name();
         let count = self.doc.count_on(&name);
         let (mut target, mut close) = (None, false);
-        egui::Modal::new(egui::Id::new("adopt")).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("adopt")).show(ctx, |ui| {
             ui.set_max_width(460.0);
             ui.strong("Rahmen mit Beschriftungsfeld wurde erzeugt.");
             ui.label(format!("Als bearbeitbare Elemente auf den Layer „{name}“ übernehmen? Er ersetzt dann den automatischen Rahmen."));
