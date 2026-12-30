@@ -1,6 +1,7 @@
 # Nur Quellcode und Dokumentation versionieren.
 # Protokolle, Analyse des Originalprogramms und Bildschirmfotos bleiben lokal.
 /*
+!/LICENSE
 !/.gitignore
 !/README.md
 !/ME10-Funktionen.md

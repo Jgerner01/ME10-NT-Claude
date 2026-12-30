@@ -9,3 +9,5 @@ Liest DXF und ME10-Modelldateien (`.mi`), speichert DXF.
 Bauen: `cd app && cargo build --release`
 
 Privates Projekt ohne Verbindung zu HP oder PTC. Produktnamen gehören ihren Inhabern.
+
+Lizenz: [MIT](LICENSE)
