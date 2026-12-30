@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 pub struct Settings {
     /// Standardverzeichnis für Zeichnungen (leer = keines)
     pub drawing_dir: String,
+    /// Versionsverzeichnis (leer = Vorgabe, siehe versions::root)
+    pub version_dir: String,
     /// zuletzt benutzte Zeichnung beim Start laden
     pub load_last: bool,
     pub last_file: Option<PathBuf>,
@@ -18,7 +20,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { drawing_dir: String::new(), load_last: true, last_file: None }
+        Settings { drawing_dir: String::new(), version_dir: String::new(), load_last: true, last_file: None }
     }
 }
 

@@ -138,6 +138,10 @@ impl App {
                     ui.close();
                 }
                 ui.separator();
+                if ui.button("Versionen …").clicked() {
+                    self.open_versions();
+                    ui.close();
+                }
                 if ui.button("Einstellungen …").clicked() {
                     self.open_settings();
                     ui.close();
@@ -354,7 +358,14 @@ impl App {
         }
         if self.show_about {
             let mut open = true;
+            let logo = self.logo.get_or_insert_with(|| {
+                let img = image::load_from_memory(crate::LOGO).map(|i| i.into_rgba8()).unwrap_or_else(|_| image::RgbaImage::new(1, 1));
+                let size = [img.width() as usize, img.height() as usize];
+                ctx.load_texture("logo", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), egui::TextureOptions::LINEAR)
+            });
             egui::Window::new("Info").open(&mut open).show(ctx, |ui| {
+                ui.vertical_centered(|ui| ui.image((logo.id(), logo.size_vec2())));
+                ui.add_space(6.0);
                 ui.label(format!("ME10-Nachbau: 2D-Zeichnen und Bemaßen. Version {}", crate::version::VERSION));
                 ui.label("Speichern im DXF-Format; Lesen von DXF und ME10-MI-Dateien.");
             });

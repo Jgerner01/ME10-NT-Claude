@@ -5,7 +5,7 @@
 
 use crate::app::App;
 use crate::model::Drawing;
-use crate::{dxf, mi, settings};
+use crate::{dxf, mi, settings, versions};
 use eframe::egui;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +15,8 @@ pub enum Pending {
     Quit,
     New,
     Open,
+    /// gesicherten Stand (`App::restore`) öffnen
+    Restore,
 }
 
 /// Dateiname mit Endung .dxf; aus `.mi` wird `.dxf`, andere Punkte im Namen bleiben erhalten.
@@ -57,6 +59,10 @@ impl App {
         self.saved = if is_mi { Vec::new() } else { dxf::write_dxf(&self.doc) };
         self.file = (!is_mi).then(|| path.clone());
         self.source = Some(path.clone());
+        if versions::relative(&path, &self.version_root()).is_some() {
+            // ein gesicherter Stand bleibt unverändert: Speichern fragt nach einem neuen Namen
+            (self.file, self.source) = (None, None);
+        }
         self.fit_pending = true;
         self.sel_layer = 0;
         self.msg = format!("{} gelesen: {} Elemente, {} Layer", path.display(), n, self.doc.layers.len());
@@ -77,9 +83,26 @@ impl App {
             }
         }
         let bytes = dxf::write_dxf(&self.doc);
+        let number = match versions::archive(&target, &bytes, &self.version_folder(&target)) {
+            Ok(n) => n,
+            Err(e) => {
+                let answer = rfd::MessageDialog::new()
+                    .set_level(rfd::MessageLevel::Warning)
+                    .set_title("Versionssicherung fehlgeschlagen")
+                    .set_description(format!("Der bisherige Stand konnte nicht gesichert werden:\n{e}\n\nTrotzdem überschreiben?"))
+                    .set_buttons(rfd::MessageButtons::YesNo)
+                    .show();
+                if answer != rfd::MessageDialogResult::Yes {
+                    self.msg = "Nicht gespeichert".into();
+                    return false;
+                }
+                None
+            }
+        };
         match std::fs::write(&target, &bytes) {
             Ok(()) => {
-                self.msg = format!("Gespeichert als DXF: {}", target.display());
+                let note = number.map(|n| format!(" (vorheriger Stand: Version {n})")).unwrap_or_default();
+                self.msg = format!("Gespeichert als DXF: {}{note}", target.display());
                 self.saved = bytes;
                 self.file = Some(target.clone());
                 self.source = Some(target.clone());
@@ -227,11 +250,13 @@ impl App {
                         }
                         Pending::New => self.clear_doc(),
                         Pending::Open => self.pick_and_load(),
+                        Pending::Restore => self.open_version(),
                     }
                 }
             }
         }
         self.settings_window(ctx);
+        self.versions_window(ctx);
     }
 
     pub fn open_settings(&mut self) {
@@ -257,6 +282,18 @@ impl App {
             if !edit.drawing_dir.trim().is_empty() && !Path::new(edit.drawing_dir.trim()).is_dir() {
                 ui.colored_label(egui::Color32::from_rgb(200, 90, 90), "Dieser Ordner ist nicht vorhanden.");
             }
+            ui.add_space(4.0);
+            ui.label("Versionsverzeichnis für ältere Stände:");
+            ui.horizontal(|ui| {
+                let default = versions::root(&edit.drawing_dir, "").display().to_string();
+                ui.add(egui::TextEdit::singleline(&mut edit.version_dir).desired_width(340.0).hint_text(default));
+                if ui.button("Auswählen …").clicked() {
+                    if let Some(d) = rfd::FileDialog::new().set_directory(&edit.version_dir).pick_folder() {
+                        edit.version_dir = d.display().to_string();
+                    }
+                }
+            });
+            ui.add_space(4.0);
             ui.checkbox(&mut edit.load_last, "Zuletzt benutzte Zeichnung beim Start laden");
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -269,6 +306,7 @@ impl App {
             if let Some(file) = &self.prefs_file {
                 let result = settings::update(file, |s| {
                     s.drawing_dir = edit.drawing_dir.clone();
+                    s.version_dir = edit.version_dir.clone();
                     s.load_last = edit.load_last;
                 });
                 self.msg = match result {
@@ -282,6 +320,84 @@ impl App {
     }
 }
 
+impl App {
+    fn version_root(&self) -> PathBuf {
+        versions::root(&self.prefs.drawing_dir, &self.prefs.version_dir)
+    }
+
+    fn version_folder(&self, file: &Path) -> PathBuf {
+        versions::folder(file, &self.prefs.drawing_dir, &self.version_root())
+    }
+
+    pub fn open_versions(&mut self) {
+        let Some(file) = &self.file else {
+            return self.msg = "Versionen gibt es erst für eine als DXF gespeicherte Zeichnung".into();
+        };
+        let mut list = versions::list(&self.version_folder(file), file);
+        list.reverse();
+        self.version_list = Some(list);
+    }
+
+    /// Lädt den gewählten Stand als ungespeicherte Fassung der aktuellen Zeichnung.
+    fn open_version(&mut self) {
+        let Some(path) = self.restore.take() else { return };
+        match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| dxf::read_dxf(&b)) {
+            Ok(doc) => {
+                self.doc = doc;
+                self.undo.clear();
+                self.redo.clear();
+                self.cancel();
+                self.saved = Vec::new();
+                self.fit_pending = true;
+                self.sel_layer = 0;
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                self.msg = format!("{name} geöffnet. Speichern ersetzt die Zeichnung und sichert den jetzigen Stand.");
+            }
+            Err(e) => self.msg = format!("Version nicht lesbar: {e}"),
+        }
+    }
+
+    fn versions_window(&mut self, ctx: &egui::Context) {
+        let Some(list) = self.version_list.take() else { return };
+        let (mut open, mut chosen) = (true, None);
+        egui::Window::new("Versionen").open(&mut open).collapsible(false).show(ctx, |ui| {
+            if let Some(f) = &self.file {
+                ui.label(f.display().to_string());
+                ui.small(self.version_folder(f).display().to_string());
+            }
+            ui.separator();
+            if list.is_empty() {
+                ui.label("Noch keine älteren Stände vorhanden.");
+            }
+            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                egui::Grid::new("versions").num_columns(4).striped(true).show(ui, |ui| {
+                    for (number, path) in &list {
+                        let meta = std::fs::metadata(path).ok();
+                        let date = meta.as_ref().and_then(|m| m.modified().ok()).map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%d.%m.%Y %H:%M").to_string());
+                        ui.label(format!("{number}"));
+                        ui.label(date.unwrap_or_default());
+                        ui.label(format!("{:.1} kB", meta.map_or(0, |m| m.len()) as f64 / 1000.0));
+                        if ui.button("Öffnen").clicked() {
+                            chosen = Some(path.clone());
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+        });
+        if let Some(path) = chosen {
+            self.restore = Some(path);
+            if self.unsaved() {
+                self.pending = Some(Pending::Restore);
+            } else {
+                self.open_version();
+            }
+        } else if open {
+            self.version_list = Some(list);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,6 +407,32 @@ mod tests {
         for (input, expected) in [("a", "a.dxf"), ("a.DXF", "a.DXF"), ("a.mi", "a.dxf"), ("plan.v2", "plan.v2.dxf")] {
             assert_eq!(dxf_path(Path::new(input)), PathBuf::from(expected), "{input}");
         }
+    }
+
+    #[test]
+    fn saving_keeps_the_previous_state() {
+        let dir = std::env::temp_dir().join(format!("me10-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut a = App::new(None, None);
+        a.prefs.version_dir = dir.join("v").display().to_string();
+        let file = dir.join("Plan.dxf");
+        a.doc.layer_index("alt");
+        assert!(a.save_to(file.clone()));
+        a.doc.layer_index("neu");
+        assert!(a.save_to(file.clone()));
+        a.open_versions();
+        let list = a.version_list.clone().unwrap();
+        assert_eq!(list.len(), 1);
+        a.restore = Some(list[0].1.clone());
+        a.open_version();
+        assert!(a.doc.layers.iter().any(|l| l.name == "alt") && !a.doc.layers.iter().any(|l| l.name == "neu"));
+        assert!(a.unsaved());
+        assert!(a.save());
+        assert_eq!(versions::list(&a.version_folder(&file), &file).len(), 2);
+        a.load(list[0].1.clone());
+        assert!(a.file.is_none(), "ein gesicherter Stand wird nie direkt überschrieben");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

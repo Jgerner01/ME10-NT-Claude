@@ -12,11 +12,14 @@ mod modify;
 mod menu;
 mod files;
 mod settings;
+mod versions;
 mod update;
 mod version;
 
 use eframe::egui;
 use std::path::PathBuf;
+
+pub const LOGO: &[u8] = include_bytes!("../assets/logo.png");
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -47,6 +50,12 @@ fn main() -> eframe::Result {
         {
             vp = vp.with_window_level(egui::WindowLevel::AlwaysOnBottom);
         }
+    }
+    // Fenster- und Taskleistensymbol
+    if let Ok(img) = image::load_from_memory(LOGO) {
+        let img = img.into_rgba8();
+        let (width, height) = img.dimensions();
+        vp = vp.with_icon(egui::IconData { rgba: img.into_raw(), width, height });
     }
     let mut options = eframe::NativeOptions {
         viewport: vp,

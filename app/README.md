@@ -52,3 +52,9 @@ Neue Version veröffentlichen:
 - Vor Beenden, Neu und Öffnen fragt das Programm bei ungespeicherter Zeichnung nach.
 - Die zuletzt benutzte Zeichnung wird beim Start geladen.
 - *Datei → Einstellungen* speichert Vorgaben in `%APPDATA%\ME10-NT\einstellungen.json` (Code: `src/settings.rs`).
+
+## Versionen
+
+Beim Speichern wird der bisherige Stand fortlaufend nummeriert ins Versionsverzeichnis kopiert
+(*Datei → Einstellungen*; Vorgabe `Versionen` neben dem Zeichnungsverzeichnis, sonst `Dokumente\ME10-NT\Versionen`).
+*Datei → Versionen …* öffnet ältere Stände. Code: `src/versions.rs`.
