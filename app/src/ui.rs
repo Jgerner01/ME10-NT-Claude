@@ -142,12 +142,16 @@ impl App {
                     self.print_pdf();
                     ui.close();
                 }
+                if ui.button("Beschriftung …").clicked() {
+                    self.open_title();
+                    ui.close();
+                }
                 if ui.button("Versionen …").clicked() {
                     self.open_versions();
                     ui.close();
                 }
                 if ui.button("Einstellungen …").clicked() {
-                    self.open_settings();
+                    self.open_settings(crate::prefs_ui::Tab::General);
                     ui.close();
                 }
                 ui.separator();
@@ -176,8 +180,12 @@ impl App {
                 ui.checkbox(&mut self.ortho, "Ortho");
             });
             ui.menu_button("Einstellungen", |ui| {
+                if ui.button("Alle Einstellungen …").clicked() {
+                    self.open_settings(crate::prefs_ui::Tab::General);
+                    ui.close();
+                }
                 if ui.button("Bemaßung / Text …").clicked() {
-                    self.show_settings = true;
+                    self.open_settings(crate::prefs_ui::Tab::Dim);
                     ui.close();
                 }
             });
@@ -202,7 +210,7 @@ impl App {
                 let c = std::mem::take(&mut self.cmd);
                 self.exec_cmd(&c);
                 r.request_focus();
-            } else if self.dlg.is_none() && !self.show_settings && ui.memory(|m| m.focused().is_none()) {
+            } else if self.dlg.is_none() && self.prefs_edit.is_none() && self.title_edit.is_none() && ui.memory(|m| m.focused().is_none()) {
                 r.request_focus();
             }
         });
@@ -302,66 +310,6 @@ impl App {
             self.dlg = None;
         }
 
-        if self.show_settings {
-            let mut open = true;
-            egui::Window::new("Bemaßung und Text").open(&mut open).show(ctx, |ui| {
-                let st = &mut self.doc.style;
-                egui::Grid::new("dimgrid").num_columns(2).show(ui, |ui| {
-                    ui.label("DIM_TEXT_SIZE (Texthöhe, mm auf Papier)");
-                    ui.add(egui::DragValue::new(&mut st.text_size).speed(0.1).range(0.1..=100.0));
-                    ui.end_row();
-                    ui.label("Pfeillänge (mm auf Papier)");
-                    ui.add(egui::DragValue::new(&mut st.arrow_len).speed(0.1).range(0.1..=50.0));
-                    ui.end_row();
-                    ui.label("DIM_EXTENSION_LENGTH");
-                    ui.add(egui::DragValue::new(&mut st.ext_len).speed(0.1).range(0.0..=50.0));
-                    ui.end_row();
-                    ui.label("DIM_OFFSET_POINT");
-                    ui.add(egui::DragValue::new(&mut st.offset_point).speed(0.1).range(0.0..=50.0));
-                    ui.end_row();
-                    ui.label("DIM_TEXT_GAP");
-                    ui.add(egui::DragValue::new(&mut st.text_gap).speed(0.1).range(0.0..=50.0));
-                    ui.end_row();
-                    ui.label("DIM_OFFSET_LINE (Maßlinienabstand)");
-                    ui.add(egui::DragValue::new(&mut st.offset_line).speed(0.1).range(0.0..=100.0));
-                    ui.end_row();
-                    ui.label("Nachkommastellen");
-                    ui.add(egui::DragValue::new(&mut st.decimals).range(0..=6));
-                    ui.end_row();
-                    ui.label("ARROW_TYPE");
-                    let sel = match st.arrow {
-                        ArrowMode::Auto => "Automatisch",
-                        ArrowMode::Inside => "Innen",
-                        ArrowMode::Outside => "Außen",
-                    };
-                    egui::ComboBox::from_id_salt("arr").selected_text(sel).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut st.arrow, ArrowMode::Auto, "Automatisch");
-                        ui.selectable_value(&mut st.arrow, ArrowMode::Inside, "Innen");
-                        ui.selectable_value(&mut st.arrow, ArrowMode::Outside, "Außen");
-                    });
-                    ui.end_row();
-                    ui.label("ARROW_FILL");
-                    ui.checkbox(&mut st.arrow_fill, "gefüllt");
-                    ui.end_row();
-                    ui.label("Maßtext (leer = automatisch, <> = Messwert)");
-                    ui.text_edit_singleline(&mut self.dim_text);
-                    ui.end_row();
-                    ui.label("Texthöhe Text (mm auf Papier)");
-                    ui.add(egui::DragValue::new(&mut self.text_h).speed(0.1).range(0.1..=500.0));
-                    ui.end_row();
-                    ui.label("Schraffur Winkel / Abstand (mm auf Papier)");
-                    ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut self.hatch_angle).suffix("°"));
-                        ui.add(egui::DragValue::new(&mut self.hatch_dist).speed(0.1).range(0.1..=100.0));
-                    });
-                    ui.end_row();
-                    ui.label("Rasterweite");
-                    ui.add(egui::DragValue::new(&mut self.grid_step).speed(0.5).range(0.1..=1000.0));
-                    ui.end_row();
-                });
-            });
-            self.show_settings = open;
-        }
         if self.show_about {
             let mut open = true;
             let logo = self.logo.get_or_insert_with(|| {
@@ -442,6 +390,7 @@ impl eframe::App for App {
             }
         }
 
+        self.install_font(&ctx);
         egui::Panel::top("menubar").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::bottom("bottom").show(ui, |ui| self.bottom_panel(ui));
         egui::Panel::right("mainmenu").resizable(false).exact_size(96.0).frame(egui::Frame::new().fill(Color32::BLACK)).show(ui, |ui| self.main_menu_panel(ui));
@@ -457,7 +406,7 @@ impl eframe::App for App {
         self.updater.show(&ctx, unsaved);
         self.file_windows(&ctx);
         self.scale_question(&ctx);
-        if self.show_settings {
+        if self.prefs_edit.is_some() {
             self.doc.apply_dim_sizes();
         }
     }

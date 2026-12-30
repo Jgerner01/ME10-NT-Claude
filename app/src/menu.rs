@@ -23,6 +23,7 @@ pub enum Act {
     ClearPostfix,
     ClearDimText,
     Settings,
+    TitleData,
     Undo,
     Cancel,
     Confirm,
@@ -177,6 +178,8 @@ pub fn sub_menu(id: MenuId) -> (&'static str, Vec<Row>) {
                 Two(c("SPEICH UNT", Cmd, Act::FileSaveAs), E),
                 Gap,
                 Two(c("NEU", Cmd, Act::FileNew), E),
+                Gap,
+                Two(c("BESCHRIFT", Cmd, Act::TitleData), c("Feld", Opt, Act::TitleData)),
             ],
         ),
     }
@@ -301,7 +304,8 @@ impl App {
             Act::ClearPrefix => self.dim_prefix.clear(),
             Act::ClearPostfix => self.dim_postfix.clear(),
             Act::ClearDimText => self.dim_text.clear(),
-            Act::Settings => self.show_settings = true,
+            Act::Settings => self.open_settings(crate::prefs_ui::Tab::Dim),
+            Act::TitleData => self.open_title(),
             Act::Undo => self.do_undo(),
             Act::Cancel => {
                 self.cancel();

@@ -211,7 +211,16 @@ pub struct App {
     pub hatch_angle: f64,
     pub hatch_dist: f64,
     pub dim_text: String,
-    pub show_settings: bool,
+    pub settings_tab: crate::prefs_ui::Tab,
+    /// Zeichnungsschrift für Bildschirm und PDF
+    pub font: std::sync::Arc<crate::font::Font>,
+    pub font_family: egui::FontFamily,
+    pub font_loaded: Option<String>,
+    pub font_note: String,
+    pub font_install: u8,
+    pub move_sheet: bool,
+    pub title_edit: Option<TitleInfo>,
+    pub title_asked: bool,
     pub show_about: bool,
     pub fit_pending: bool,
     pub new_layer: String,
@@ -284,7 +293,15 @@ impl App {
             hatch_angle: 45.0,
             hatch_dist: 2.0,
             dim_text: String::new(),
-            show_settings: false,
+            settings_tab: crate::prefs_ui::Tab::General,
+            font: Default::default(),
+            font_family: egui::FontFamily::Proportional,
+            font_loaded: None,
+            font_note: String::new(),
+            font_install: 0,
+            move_sheet: false,
+            title_edit: None,
+            title_asked: false,
             show_about: false,
             fit_pending: false,
             new_layer: String::new(),
@@ -779,7 +796,11 @@ impl App {
 
     pub fn zoom_fit(&mut self) {
         let ext = match self.doc.extents() {
-            Some(e) if !self.show_sheet || !crate::scale::fits(&self.doc) => e,
+            Some(e) if !self.show_sheet => e,
+            Some((a, b)) => {
+                let (c, d) = crate::scale::sheet_rect(&self.doc);
+                (v(a.x.min(c.x), a.y.min(c.y)), v(b.x.max(d.x), b.y.max(d.y)))
+            }
             _ => crate::scale::sheet_rect(&self.doc),
         };
         let sz = v((ext.1.x - ext.0.x).max(1.0), (ext.1.y - ext.0.y).max(1.0));

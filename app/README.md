@@ -61,7 +61,28 @@ Beim Speichern wird der bisherige Stand fortlaufend nummeriert ins Versionsverze
 
 ## Maßstab und Druck
 
-Gezeichnet wird 1:1 in Millimetern. Texte, Maße und Schraffurabstände werden in mm auf dem Papier angegeben;
-Maßstab 1:N und Blatt (A4/A3) stehen in der Statuszeile und werden in der DXF gespeichert (`$DIMSCALE`).
+Gezeichnet wird 1:1 in Millimetern. Texte, Maße und Schraffurabstände werden in mm auf dem Papier angegeben.
+Maßstab 1:N und Blatt (A4 bis A0 oder frei) stehen in der Statuszeile und werden in der DXF gespeichert.
 *Datei → Drucken (PDF)* erzeugt ein maßstäbliches PDF (beim Drucken „Tatsächliche Größe“ wählen).
 Bei MI-Dateien wird der Maßstab geschätzt. Code: `src/scale.rs`, `src/print.rs`.
+
+## Rahmen und Beschriftungsfeld
+
+- Rahmen mit 15 mm Abstand links, sonst 10 mm, Strichstärke 0,7 mm. Er bleibt beim Zeichnen liegen;
+  *Blatt verschieben* und *Blatt zentrieren* stehen in der Statuszeile.
+- Beschriftungsfeld rechts unten: Kunde, Benennung, Datum, Ersteller, Maßstab, Format, Version, Zeichnungsname,
+  darunter Copyright-Zeile und vollständiger Dateipfad. Angaben unter *Datei → Beschriftung*.
+- Die Kundendaten kommen aus `kunde.txt` im Ordner der Zeichnung oder darüber (bis zum Zeichnungsverzeichnis):
+
+```
+Name: Familie Muster
+Strasse: Musterweg 1
+Ort: 92334 Berching
+Auftrag: 2026-117
+```
+
+- Rahmen und Feld stehen auch in der DXF (Layer `ME10NT_RAHMEN`).
+- Alle Maße, Strichstärken, Schrifthöhen und Texte sind unter *Datei → Einstellungen* änderbar.
+- Zeichnungsschrift ist `isocpeur.ttf`, falls auf dem PC installiert (sie wird nicht mitgeliefert), sonst die Standardschrift.
+
+Code: `src/frame.rs`, `src/font.rs`, `src/prefs_ui.rs`.

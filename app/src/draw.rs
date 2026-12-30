@@ -2,6 +2,8 @@ use crate::app::*;
 use crate::geom::*;
 use crate::model::*;
 use eframe::egui::{self, pos2, vec2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke};
+use crate::frame::{self, Prim};
+use eframe::egui::FontFamily;
 use std::f64::consts::PI;
 
 impl App {
@@ -73,7 +75,8 @@ impl App {
 
     #[allow(clippy::too_many_arguments)]
     fn draw_text(&self, painter: &egui::Painter, rect: Rect, p: V, h: f64, rot: f64, s: &str, align: Align, color: Color32) {
-        let px = (h * self.view.s / 0.72) as f32;
+        let cap = if self.font_family == FontFamily::Proportional { 0.72 } else { self.font.cap };
+        let px = (h * self.view.s / cap) as f32;
         if !(3.5..=700.0).contains(&px) {
             if px < 3.5 {
                 let a = self.view.w2s(rect, p);
@@ -84,19 +87,55 @@ impl App {
         }
         for (i, line) in s.split('\n').enumerate() {
             let pl = p - V::from_angle(rot + PI / 2.0) * (1.5 * h * i as f64);
-            let galley = painter.layout_no_wrap(line.to_string(), FontId::proportional(px), color);
+            let galley = painter.layout_no_wrap(line.to_string(), FontId::new(px, self.font_family.clone()), color);
             let size = galley.size();
             let ax = match align {
                 Align::Left => 0.0,
                 Align::Center => size.x / 2.0,
                 Align::Right => size.x,
             };
-            let ay = size.y * 0.80;
+            let ay = size.y * if self.font_family == FontFamily::Proportional { 0.80 } else { self.font.ascent as f32 / (self.font.ascent - self.font.descent).max(1) as f32 };
             let ang = -rot as f32;
             let (sn, cs) = ang.sin_cos();
             let off = vec2(ax * cs - ay * sn, ax * sn + ay * cs);
             let sp = self.view.w2s(rect, pl) - off;
             painter.add(egui::epaint::TextShape::new(sp, galley, color).with_angle(ang));
+        }
+    }
+
+    /// Blattkante, Rahmen und Beschriftungsfeld
+    fn draw_sheet(&self, painter: &egui::Painter, rect: Rect) {
+        let (a, b) = crate::scale::sheet_rect(&self.doc);
+        let sheet = Rect::from_two_pos(self.view.w2s(rect, a), self.view.w2s(rect, b));
+        painter.rect_stroke(sheet, 0.0, Stroke::new(1.0, Color32::from_gray(90)), egui::StrokeKind::Middle);
+        let n = self.doc.style.scale;
+        let at = |p: V| self.doc.origin + p * n;
+        let color = Color32::from_gray(185);
+        for prim in frame::layout(&self.doc, &self.prefs, &self.font, self.file.as_deref()) {
+            match prim {
+                Prim::Line { a, b, width } => {
+                    let px = ((width * n * self.view.s) as f32).max(1.0);
+                    painter.line_segment([self.view.w2s(rect, at(a)), self.view.w2s(rect, at(b))], Stroke::new(px, color));
+                }
+                Prim::Text { p, h, s, align } => self.draw_text(painter, rect, at(p), h * n, 0.0, &s, align, color),
+            }
+        }
+    }
+
+    /// „Blatt verschieben“: Rahmen mit der linken Maustaste ziehen, die Zeichnung bleibt liegen.
+    fn drag_sheet(&mut self, ui: &egui::Ui, resp: &egui::Response) {
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
+        }
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            self.push_undo();
+        }
+        if resp.dragged_by(egui::PointerButton::Primary) {
+            let d = resp.drag_delta();
+            self.doc.origin = self.doc.origin + v(d.x as f64 / self.view.s, -(d.y as f64) / self.view.s);
+        }
+        if resp.clicked_by(egui::PointerButton::Secondary) || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.move_sheet = false;
         }
     }
 
@@ -299,13 +338,7 @@ impl App {
             self.draw_grid(&painter, rect);
         }
         if self.show_sheet {
-            // Blattrahmen und bedruckbarer Bereich
-            let (a, b) = crate::scale::sheet_rect(&self.doc);
-            let margin = v(crate::scale::MARGIN, crate::scale::MARGIN) * self.doc.style.scale;
-            for (p, q, grey) in [(a, b, 150), (a + margin, b - margin, 70)] {
-                let r = Rect::from_two_pos(self.view.w2s(rect, p), self.view.w2s(rect, q));
-                painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_gray(grey)), egui::StrokeKind::Middle);
-            }
+            self.draw_sheet(&painter, rect);
         }
 
         let selecting = self.tool == Tool::None || (self.tool.is_sel_tool() && !self.sel_done);
@@ -340,6 +373,11 @@ impl App {
             let col = Color32::from_gray(150);
             painter.line_segment([pos2(cs.x - 8.0, cs.y), pos2(cs.x + 8.0, cs.y)], Stroke::new(1.0, col));
             painter.line_segment([pos2(cs.x, cs.y - 8.0), pos2(cs.x, cs.y + 8.0)], Stroke::new(1.0, col));
+        }
+
+        if self.move_sheet {
+            self.drag_sheet(ui, &resp);
+            return;
         }
 
         // window selection (drag with the left button while choosing elements)

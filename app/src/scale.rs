@@ -9,8 +9,6 @@ use crate::model::*;
 use eframe::egui;
 
 pub const SCALES: [f64; 9] = [1.0, 2.0, 5.0, 10.0, 15.0, 20.0, 25.0, 50.0, 100.0];
-/// freier Rand auf dem Blatt in mm
-pub const MARGIN: f64 = 5.0;
 
 pub fn label(n: f64) -> String {
     format!("1:{n}")
@@ -18,31 +16,32 @@ pub fn label(n: f64) -> String {
 
 /// Blattgröße in mm (Breite, Höhe)
 pub fn sheet_mm(s: Sheet) -> (f64, f64) {
-    let (long, short) = if s.a3 { (420.0, 297.0) } else { (297.0, 210.0) };
+    let (a, b) = match s.format {
+        Format::A4 => (297.0, 210.0),
+        Format::A3 => (420.0, 297.0),
+        Format::A2 => (594.0, 420.0),
+        Format::A1 => (841.0, 594.0),
+        Format::A0 => (1189.0, 841.0),
+        Format::Custom => (s.custom.0.clamp(50.0, 5000.0), s.custom.1.clamp(50.0, 5000.0)),
+    };
+    let (long, short) = (f64::max(a, b), f64::min(a, b));
     if s.landscape { (long, short) } else { (short, long) }
 }
 
-/// Blattrahmen in Zeichnungskoordinaten: mittig um die Zeichnung, bei leerer Zeichnung ab dem Nullpunkt.
+/// Blatt in Zeichnungskoordinaten
 pub fn sheet_rect(doc: &Drawing) -> (V, V) {
     let (w, h) = sheet_mm(doc.sheet);
-    let size = v(w, h) * doc.style.scale;
-    let centre = doc.extents().map_or(size * 0.5, |(a, b)| a.mid(b));
-    (centre - size * 0.5, centre + size * 0.5)
-}
-
-/// Passt die Zeichnung innerhalb des Randes auf das Blatt?
-pub fn fits(doc: &Drawing) -> bool {
-    let (w, h) = sheet_mm(doc.sheet);
-    let n = doc.style.scale;
-    doc.extents().is_none_or(|(a, b)| b.x - a.x <= (w - 2.0 * MARGIN) * n && b.y - a.y <= (h - 2.0 * MARGIN) * n)
+    (doc.origin, doc.origin + v(w, h) * doc.style.scale)
 }
 
 /// MI-Dateien enthalten keinen Maßstab: aus der üblichen Texthöhe schätzen, ohne Texte nach der Blattgröße.
 pub fn estimate(doc: &Drawing) -> f64 {
     let mut heights: Vec<f64> = doc.ents.iter().filter_map(|e| match &e.kind { Kind::Text { h, .. } => Some(*h), _ => None }).collect();
     if heights.is_empty() {
+        let (w, h) = sheet_mm(doc.sheet);
         let mut d = doc.clone();
-        return SCALES.into_iter().find(|n| { d.style.scale = *n; fits(&d) }).unwrap_or(SCALES[SCALES.len() - 1]);
+        let fits = |d: &Drawing, n: f64| d.extents().is_none_or(|(a, b)| b.x - a.x <= (w - 25.0) * n && b.y - a.y <= (h - 20.0) * n);
+        return SCALES.into_iter().find(|n| { d.style.scale = *n; fits(&d, *n) }).unwrap_or(SCALES[SCALES.len() - 1]);
     }
     heights.sort_by(f64::total_cmp);
     let n = (heights[heights.len() / 2] / 3.5).max(1e-6);
@@ -79,6 +78,11 @@ impl App {
             return;
         }
         self.push_undo();
+        // die Zeichnung behält ihre Lage auf dem Blatt
+        if let Some((a, b)) = self.doc.extents() {
+            let mid = a.mid(b);
+            self.doc.origin = mid - (mid - self.doc.origin) * (n / old);
+        }
         self.doc.style.scale = n;
         self.doc.apply_dim_sizes();
         if self.doc.ents.iter().any(|e| matches!(e.kind, Kind::Text { .. } | Kind::Hatch { .. })) {
@@ -86,6 +90,12 @@ impl App {
         }
         self.fit_pending = true;
         self.msg = format!("Maßstab {}", label(n));
+    }
+
+    /// Blatt mittig um die Zeichnung legen
+    pub fn center_sheet(&mut self) {
+        crate::frame::center(&mut self.doc, &self.prefs);
+        self.fit_pending = true;
     }
 
     /// Auswahl in der Statuszeile
@@ -99,10 +109,16 @@ impl App {
         });
         self.set_scale(n);
         let mut sheet = self.doc.sheet;
-        egui::ComboBox::from_id_salt("paper").width(40.0).selected_text(if sheet.a3 { "A3" } else { "A4" }).show_ui(ui, |ui| {
-            ui.selectable_value(&mut sheet.a3, false, "A4");
-            ui.selectable_value(&mut sheet.a3, true, "A3");
+        egui::ComboBox::from_id_salt("paper").width(40.0).selected_text(sheet.format.label()).show_ui(ui, |ui| {
+            for f in Format::ALL {
+                ui.selectable_value(&mut sheet.format, f, f.label());
+            }
         });
+        if sheet.format == Format::Custom {
+            ui.add(egui::DragValue::new(&mut sheet.custom.0).range(50.0..=5000.0).suffix(" mm"));
+            ui.label("x");
+            ui.add(egui::DragValue::new(&mut sheet.custom.1).range(50.0..=5000.0).suffix(" mm"));
+        }
         egui::ComboBox::from_id_salt("orient").width(50.0).selected_text(if sheet.landscape { "quer" } else { "hoch" }).show_ui(ui, |ui| {
             ui.selectable_value(&mut sheet.landscape, true, "quer");
             ui.selectable_value(&mut sheet.landscape, false, "hoch");
@@ -110,11 +126,19 @@ impl App {
         if sheet != self.doc.sheet {
             self.push_undo();
             self.doc.sheet = sheet;
-            self.fit_pending = true;
+            self.center_sheet();
         }
         ui.checkbox(&mut self.show_sheet, "Blatt");
-        if !fits(&self.doc) {
-            ui.colored_label(egui::Color32::from_rgb(220, 110, 100), "passt nicht aufs Blatt");
+        ui.toggle_value(&mut self.move_sheet, "Blatt verschieben").on_hover_text("Mit gedrückter linker Maustaste ziehen");
+        if ui.button("Blatt zentrieren").clicked() {
+            self.push_undo();
+            self.center_sheet();
+        }
+        let red = egui::Color32::from_rgb(220, 110, 100);
+        if !crate::frame::inside_frame(&self.doc, &self.prefs) {
+            ui.colored_label(red, "außerhalb des Rahmens");
+        } else if crate::frame::hits_block(&self.doc, &self.prefs) {
+            ui.colored_label(red, "ragt ins Beschriftungsfeld");
         }
     }
 
@@ -151,8 +175,12 @@ mod tests {
         let Kind::Dim(dim) = &d.ents[0].kind else { panic!() };
         assert_eq!(dim.geometry().texts[0].h, 70.0);
         assert_eq!(dim.value(), 2000.0, "der Messwert bleibt");
-        assert!(!fits(&{ let mut x = d.clone(); x.style.scale = 5.0; x }));
-        assert!(fits(&d));
+        let set = crate::settings::Settings::default();
+        crate::frame::center(&mut d, &set);
+        assert!(crate::frame::inside_frame(&d, &set));
+        d.style.scale = 5.0;
+        crate::frame::center(&mut d, &set);
+        assert!(!crate::frame::inside_frame(&d, &set));
     }
 
     #[test]

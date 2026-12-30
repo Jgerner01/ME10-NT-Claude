@@ -1,3 +1,4 @@
+use crate::frame::{self, Prim};
 use crate::geom::*;
 use crate::model::*;
 use std::collections::HashMap;
@@ -97,8 +98,51 @@ fn write_dim_geo(w: &mut W, doc: &Drawing, e: &Ent, g: &DimGeo) {
 }
 
 pub fn write_dxf(doc: &Drawing) -> Vec<u8> {
+    write_dxf_with(doc, &[], "")
+}
+
+/// Zusatzangaben als Kommentare (Gruppe 999), die andere Programme übergehen
+fn write_info(w: &mut W, doc: &Drawing) {
+    let mut put = |key: &str, val: String| w.g(999, &format!("ME10NT:{key}={}", val.replace(['\r', '\n'], " ")));
+    let format = Format::ALL.iter().position(|f| *f == doc.sheet.format).unwrap_or(0);
+    put("format", format.to_string());
+    put("frei", format!("{};{}", doc.sheet.custom.0, doc.sheet.custom.1));
+    put("blatt", format!("{};{}", fmt_g(doc.origin.x), fmt_g(doc.origin.y)));
+    put("version", doc.info.version.to_string());
+    for (key, val) in doc.info.clone().texts() {
+        put(key, val.clone());
+    }
+}
+
+fn read_info(doc: &mut Drawing, comment: &str) {
+    let Some((key, val)) = comment.strip_prefix("ME10NT:").and_then(|c| c.split_once('=')) else { return };
+    let pair = || val.split_once(';').and_then(|(a, b)| Some(v(a.parse().ok()?, b.parse().ok()?)));
+    match key {
+        "format" => {
+            if let Some(f) = val.parse::<usize>().ok().and_then(|i| Format::ALL.get(i)) {
+                doc.sheet.format = *f;
+            }
+        }
+        "frei" => {
+            if let Some(p) = pair() {
+                doc.sheet.custom = (p.x, p.y);
+            }
+        }
+        "blatt" => doc.origin = pair().unwrap_or(doc.origin),
+        "version" => doc.info.version = val.parse().unwrap_or(0),
+        _ => {
+            if let Some((_, text)) = doc.info.texts().into_iter().find(|(k, _)| *k == key) {
+                *text = val.to_string();
+            }
+        }
+    }
+}
+
+/// Wie `write_dxf`, zusätzlich Rahmen und Beschriftungsfeld auf eigenem Layer
+pub fn write_dxf_with(doc: &Drawing, frame: &[Prim], font_file: &str) -> Vec<u8> {
     let mut w = W { s: String::new() };
     let ext = doc.extents().unwrap_or((v(0.0, 0.0), v(420.0, 297.0)));
+    write_info(&mut w, doc);
     w.g(0, "SECTION");
     w.g(2, "HEADER");
     w.g(9, "$ACADVER");
@@ -127,7 +171,7 @@ pub fn write_dxf(doc: &Drawing) -> Vec<u8> {
     w.f(40, doc.style.scale);
     // Blatt und Nachkommastellen in den freien Benutzervariablen (0 = nicht angegeben)
     w.g(9, "$USERI1");
-    w.i(70, if doc.sheet.a3 { 3 } else { 4 });
+    w.i(70, if doc.sheet.format == Format::A3 { 3 } else { 4 });
     w.g(9, "$USERI2");
     w.i(70, if doc.sheet.landscape { 1 } else { 2 });
     w.g(9, "$USERI3");
@@ -162,13 +206,20 @@ pub fn write_dxf(doc: &Drawing) -> Vec<u8> {
     w.g(0, "ENDTAB");
     w.g(0, "TABLE");
     w.g(2, "LAYER");
-    w.i(70, doc.layers.len() as i64);
+    w.i(70, (doc.layers.len() + usize::from(!frame.is_empty())) as i64);
     for l in &doc.layers {
         w.g(0, "LAYER");
         w.g(2, &aci_name_ok(&l.name));
         w.i(70, 0);
         w.i(62, if l.visible { l.color as i64 } else { -(l.color as i64) });
         w.g(6, l.ltype.dxf_name());
+    }
+    if !frame.is_empty() {
+        w.g(0, "LAYER");
+        w.g(2, frame::LAYER);
+        w.i(70, 0);
+        w.i(62, 7);
+        w.g(6, "CONTINUOUS");
     }
     w.g(0, "ENDTAB");
     w.g(0, "TABLE");
@@ -182,7 +233,8 @@ pub fn write_dxf(doc: &Drawing) -> Vec<u8> {
     w.f(50, 0.0);
     w.i(71, 0);
     w.f(42, 2.5);
-    w.g(3, "txt");
+    let font = std::path::Path::new(font_file.trim()).file_name().and_then(|n| n.to_str());
+    w.g(3, font.unwrap_or("txt"));
     w.g(4, "");
     w.g(0, "ENDTAB");
     w.g(0, "ENDSEC");
@@ -311,6 +363,28 @@ pub fn write_dxf(doc: &Drawing) -> Vec<u8> {
                 w.g(1001, "ME10NT");
                 w.i(1070, match d.style.arrow { ArrowMode::Auto => 0, ArrowMode::Inside => 1, ArrowMode::Outside => 2 });
                 w.i(1070, d.style.arrow_fill as i64);
+            }
+        }
+    }
+    let at = |p: V| doc.origin + p * doc.style.scale;
+    for prim in frame {
+        match prim {
+            Prim::Line { a, b, .. } => {
+                w.g(0, "LINE");
+                w.g(8, frame::LAYER);
+                w.pt(10, at(*a));
+                w.pt(11, at(*b));
+            }
+            Prim::Text { p, h, s, align } => {
+                w.g(0, "TEXT");
+                w.g(8, frame::LAYER);
+                w.pt(10, at(*p));
+                w.f(40, *h * doc.style.scale);
+                w.g(1, s);
+                if *align != Align::Left {
+                    w.i(72, if *align == Align::Center { 1 } else { 2 });
+                    w.pt(11, at(*p));
+                }
             }
         }
     }
@@ -715,7 +789,10 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
     if prs.is_empty() {
         return Err("Keine DXF-Daten gefunden".into());
     }
-    let mut doc = Drawing { layers: vec![Layer { name: "0".into(), color: 7, ltype: LType::Solid, visible: true }], ents: vec![], cur_layer: 0, style: DimStyle::default(), sheet: Sheet::default() };
+    let mut doc = Drawing { layers: vec![Layer { name: "0".into(), color: 7, ltype: LType::Solid, visible: true }], ents: vec![], cur_layer: 0, style: DimStyle::default(), sheet: Sheet::default(), origin: v(f64::NAN, f64::NAN), info: TitleInfo::default() };
+    for p in prs.iter().filter(|p| p.0 == 999) {
+        read_info(&mut doc, &p.1);
+    }
     // split sections
     let mut sections: HashMap<String, Vec<Pair>> = HashMap::new();
     let mut cur: Option<String> = None;
@@ -742,7 +819,7 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
                 var = p.1.clone();
             } else if p.0 == 70 {
                 match (var.as_str(), p.1.trim().parse::<i64>().unwrap_or(0)) {
-                    ("$USERI1", x @ (3 | 4)) => doc.sheet.a3 = x == 3,
+                    ("$USERI1", 3) if doc.sheet.format == Format::A4 => doc.sheet.format = Format::A3,
                     ("$USERI2", x @ (1 | 2)) => doc.sheet.landscape = x == 1,
                     ("$USERI3", x @ 1..=7) => doc.style.decimals = x as usize - 1,
                     _ => {}
@@ -777,7 +854,7 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
         for p in t {
             if p.0 == 0 {
                 if let Some(l) = cur_l.take() {
-                    if !doc.layers.iter().any(|x| x.name.eq_ignore_ascii_case(&l.name)) {
+                    if l.name != frame::LAYER && !doc.layers.iter().any(|x| x.name.eq_ignore_ascii_case(&l.name)) {
                         doc.layers.push(l);
                     }
                 }
@@ -808,7 +885,7 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
             }
         }
         if let Some(l) = cur_l.take() {
-            if !l.name.is_empty() && !doc.layers.iter().any(|x| x.name.eq_ignore_ascii_case(&l.name)) {
+            if !l.name.is_empty() && l.name != frame::LAYER && !doc.layers.iter().any(|x| x.name.eq_ignore_ascii_case(&l.name)) {
                 doc.layers.push(l);
             }
         }
@@ -833,13 +910,13 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
     }
     let mut all: Vec<(Kind, Option<String>, Option<u8>)> = vec![];
     if let Some(e) = sections.get("ENTITIES") {
-        for r in group_entities(e) {
-            entity_kinds(&r, &blocks, 0, &mut all);
+        for r in group_entities(e).iter().filter(|r| r.s(8) != Some(frame::LAYER)) {
+            entity_kinds(r, &blocks, 0, &mut all);
         }
     } else {
         // some files have no sections: treat everything as entities
-        for r in group_entities(&prs) {
-            entity_kinds(&r, &blocks, 0, &mut all);
+        for r in &group_entities(&prs) {
+            entity_kinds(r, &blocks, 0, &mut all);
         }
     }
     for (k, l, c) in all {
@@ -861,13 +938,20 @@ mod tests {
     fn scale_sheet_and_dimension_sizes_survive_saving() {
         let mut d = Drawing::default();
         d.style = DimStyle { scale: 20.0, text_size: 5.0, decimals: 0, offset_line: 9.0, ..DimStyle::default() };
-        d.sheet = Sheet { a3: true, landscape: false };
+        d.sheet = Sheet { format: Format::Custom, landscape: false, custom: (600.0, 297.0) };
+        d.origin = v(-12.5, 7.0);
+        d.info = TitleInfo { kunde: "Familie Müller".into(), benennung: "Schrank".into(), version: 3, ..Default::default() };
         let style = DimStyle { arrow: ArrowMode::Outside, arrow_fill: false, ..d.style.clone() };
         let kind = DimKind::Angle { vtx: v(0.0, 0.0), p1: v(40.0, 0.0), p2: v(30.0, 30.0), q: v(30.0, 8.0) };
         d.ents.push(Ent { layer: 0, color: None, kind: Kind::Dim(Dim { kind, text: None, style }) });
         let back = read_dxf(&write_dxf(&d)).unwrap();
         assert_eq!((back.style.scale, back.style.text_size, back.style.decimals, back.style.offset_line), (20.0, 5.0, 0, 9.0));
         assert_eq!(back.sheet, d.sheet);
+        assert_eq!((back.origin, &back.info), (d.origin, &d.info));
+        let prims = frame::layout(&d, &Default::default(), &Default::default(), None);
+        let framed = write_dxf_with(&d, &prims, "");
+        assert!(framed.len() > write_dxf(&d).len());
+        assert_eq!(write_dxf(&read_dxf(&framed).unwrap()), write_dxf(&d), "Rahmen wird nicht mitgelesen");
         let Kind::Dim(dim) = &back.ents[0].kind else { panic!("kein Maß") };
         assert_eq!((dim.style.text_size, dim.style.scale), (5.0, 20.0));
         assert!(dim.style.arrow == ArrowMode::Outside && !dim.style.arrow_fill);

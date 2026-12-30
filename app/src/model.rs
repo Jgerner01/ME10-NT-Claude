@@ -96,15 +96,63 @@ pub struct DimStyle {
 }
 
 /// Blattformat für Anzeige und Druck
+#[derive(Clone, Copy, PartialEq, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub enum Format {
+    #[default]
+    A4,
+    A3,
+    A2,
+    A1,
+    A0,
+    Custom,
+}
+
+impl Format {
+    pub const ALL: [Format; 6] = [Format::A4, Format::A3, Format::A2, Format::A1, Format::A0, Format::Custom];
+    pub fn label(self) -> &'static str {
+        match self {
+            Format::A4 => "A4",
+            Format::A3 => "A3",
+            Format::A2 => "A2",
+            Format::A1 => "A1",
+            Format::A0 => "A0",
+            Format::Custom => "Frei",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Sheet {
-    pub a3: bool,
+    pub format: Format,
     pub landscape: bool,
+    /// Seiten des freien Formats in mm
+    pub custom: (f64, f64),
 }
 
 impl Default for Sheet {
     fn default() -> Self {
-        Sheet { a3: false, landscape: true }
+        Sheet { format: Format::A4, landscape: true, custom: (420.0, 297.0) }
+    }
+}
+
+/// Angaben für das Beschriftungsfeld, je Zeichnung gespeichert
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct TitleInfo {
+    pub benennung: String,
+    pub ersteller: String,
+    pub kunde: String,
+    pub strasse: String,
+    pub ort: String,
+    pub auftrag: String,
+    pub created: String,
+    pub changed: String,
+    pub version: u32,
+}
+
+impl TitleInfo {
+    /// Schlüssel im DXF und zugehöriger Wert
+    pub fn texts(&mut self) -> [(&'static str, &mut String); 8] {
+        [("benennung", &mut self.benennung), ("ersteller", &mut self.ersteller), ("kunde", &mut self.kunde), ("strasse", &mut self.strasse), ("ort", &mut self.ort), ("auftrag", &mut self.auftrag), ("erstellt", &mut self.created), ("geaendert", &mut self.changed)]
     }
 }
 
@@ -417,6 +465,9 @@ pub struct Drawing {
     pub cur_layer: usize,
     pub style: DimStyle,
     pub sheet: Sheet,
+    /// linke untere Blattecke in Zeichnungskoordinaten
+    pub origin: V,
+    pub info: TitleInfo,
 }
 
 impl Default for Drawing {
@@ -431,6 +482,8 @@ impl Default for Drawing {
             cur_layer: 0,
             style: DimStyle::default(),
             sheet: Sheet::default(),
+            origin: v(0.0, 0.0),
+            info: TitleInfo::default(),
         }
     }
 }

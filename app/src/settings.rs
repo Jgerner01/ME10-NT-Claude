@@ -2,10 +2,12 @@
 //! Hardware: Windows-PC
 //! Autor:    Johann Gerner
 
+use crate::model::Format;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Neue Vorgaben hier ergänzen; fehlende Werte in alten Dateien erhalten den Standard.
+/// Alle Längen sind Millimeter auf dem Papier.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -14,20 +16,108 @@ pub struct Settings {
     /// Versionsverzeichnis (leer = Vorgabe, siehe versions::root)
     pub version_dir: String,
     /// zuletzt benutzte Zeichnung beim Start laden
-    /// Vorgaben für neue Zeichnungen
-    pub default_scale: f64,
-    pub default_a3: bool,
-    pub default_landscape: bool,
-    /// Millimeter auf dem Papier
-    pub text_size: f64,
-    pub arrow_len: f64,
     pub load_last: bool,
     pub last_file: Option<PathBuf>,
+    pub grid_step: f64,
+
+    // Blatt und Rahmen
+    pub default_scale: f64,
+    pub default_format: Format,
+    pub default_landscape: bool,
+    pub custom_w: f64,
+    pub custom_h: f64,
+    pub frame_on: bool,
+    pub margin_left: f64,
+    pub margin_right: f64,
+    pub margin_top: f64,
+    pub margin_bottom: f64,
+    pub frame_width: f64,
+    /// Strichbreiten der Zeichnung im Druck
+    pub line_wide: f64,
+    pub line_thin: f64,
+
+    // Beschriftungsfeld
+    pub block_on: bool,
+    pub block_width: f64,
+    pub row_height: f64,
+    pub foot_height: f64,
+    pub block_line: f64,
+    pub label_h: f64,
+    pub value_h: f64,
+    pub name_h: f64,
+    pub copyright_h: f64,
+    pub path_pt: f64,
+    pub company: String,
+    pub author: String,
+    /// {jahr} und {firma} werden ersetzt
+    pub copyright: String,
+    pub customer_file: String,
+    /// TTF-Datei für Zeichnungstexte: Pfad oder Dateiname in den Schriftordnern (leer = Standardschrift)
+    pub font_file: String,
+
+    // Bemaßung und Text
+    pub text_size: f64,
+    pub arrow_len: f64,
+    pub ext_len: f64,
+    pub offset_point: f64,
+    pub text_gap: f64,
+    pub offset_line: f64,
+    pub decimals: usize,
+    pub hatch_angle: f64,
+    pub hatch_dist: f64,
+
+    /// bis Version 0.1.3: A3 statt A4
+    #[serde(skip_serializing)]
+    pub default_a3: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { drawing_dir: String::new(), version_dir: String::new(), default_scale: 10.0, default_a3: false, default_landscape: true, text_size: 3.5, arrow_len: 3.0, load_last: true, last_file: None }
+        Settings {
+            drawing_dir: String::new(),
+            version_dir: String::new(),
+            load_last: true,
+            last_file: None,
+            grid_step: 10.0,
+            default_scale: 10.0,
+            default_format: Format::A4,
+            default_landscape: true,
+            custom_w: 600.0,
+            custom_h: 297.0,
+            frame_on: true,
+            margin_left: 15.0,
+            margin_right: 10.0,
+            margin_top: 10.0,
+            margin_bottom: 10.0,
+            frame_width: 0.7,
+            line_wide: 0.35,
+            line_thin: 0.18,
+            block_on: true,
+            block_width: 180.0,
+            row_height: 10.0,
+            foot_height: 5.0,
+            block_line: 0.35,
+            label_h: 1.8,
+            value_h: 3.5,
+            name_h: 5.0,
+            copyright_h: 2.0,
+            path_pt: 8.0,
+            company: String::new(),
+            author: String::new(),
+            copyright: "© {jahr} {firma} - Weitergabe nur mit Zustimmung".into(),
+            customer_file: "kunde.txt".into(),
+            font_file: "isocpeur.ttf".into(),
+            text_size: 3.5,
+            arrow_len: 3.0,
+            ext_len: 2.0,
+            offset_point: 1.0,
+            text_gap: 1.0,
+            offset_line: 7.0,
+            decimals: 2,
+            hatch_angle: 45.0,
+            hatch_dist: 2.0,
+            default_a3: false,
+        }
     }
 }
 
@@ -36,7 +126,11 @@ pub fn path() -> Option<PathBuf> {
 }
 
 pub fn read(file: &Path) -> Settings {
-    std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    let mut s: Settings = std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if std::mem::take(&mut s.default_a3) {
+        s.default_format = Format::A3;
+    }
+    s
 }
 
 pub fn write(file: &Path, s: &Settings) -> std::io::Result<()> {

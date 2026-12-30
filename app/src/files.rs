@@ -1,11 +1,11 @@
 //! Zweck:    Laden, Speichern (immer DXF), Rückfrage bei ungespeicherter Zeichnung,
-//!           zuletzt benutzte Zeichnung und das Fenster „Einstellungen“
+//!           zuletzt benutzte Zeichnung und Versionen
 //! Hardware: Windows-PC
 //! Autor:    Johann Gerner
 
 use crate::app::App;
-use crate::model::{Drawing, Sheet};
-use crate::{dxf, mi, scale, settings, versions};
+use crate::model::{Drawing, Sheet, TitleInfo};
+use crate::{dxf, frame, mi, scale, settings, versions};
 use eframe::egui;
 use std::path::{Path, PathBuf};
 
@@ -58,7 +58,9 @@ impl App {
             estimated = format!(", Maßstab {} geschätzt", scale::label(doc.style.scale));
         }
         let n = doc.ents.len();
+        self.place(&mut doc);
         self.doc = doc;
+        (self.title_edit, self.title_asked) = (None, false);
         self.undo.clear();
         self.redo.clear();
         self.cancel();
@@ -73,7 +75,58 @@ impl App {
         self.fit_pending = true;
         self.sel_layer = 0;
         self.msg = format!("{} gelesen: {} Elemente, {} Layer{estimated}", path.display(), n, self.doc.layers.len());
+        self.fill_customer(&path);
         self.remember(&path);
+    }
+
+    /// Blattlage für Zeichnungen ohne gespeicherte Angabe
+    fn place(&self, doc: &mut Drawing) {
+        if !doc.origin.x.is_finite() || !doc.origin.y.is_finite() {
+            frame::center(doc, &self.prefs);
+        }
+    }
+
+    /// Datum und Version für das Beschriftungsfeld, bevor nach `target` gespeichert wird
+    fn stamp(&mut self, target: &Path) {
+        let changed = self.unsaved() || self.file.as_deref() != Some(target) || !target.exists();
+        let last = versions::list(&self.version_folder(target), target).last().map_or(0, |v| v.0);
+        let info = &mut self.doc.info;
+        if info.created.is_empty() {
+            info.created = frame::today();
+            if info.ersteller.is_empty() {
+                info.ersteller = self.prefs.author.clone();
+            }
+        }
+        if changed {
+            info.changed = frame::today();
+            // der bisherige Stand erhält beim Sichern die nächste Nummer, der neue die übernächste
+            info.version = last + if target.exists() { 2 } else { 1 };
+        }
+    }
+
+    /// Kundenangaben aus der Kundendatei übernehmen, solange die Zeichnung keine hat.
+    fn fill_customer(&mut self, drawing: &Path) {
+        let TitleInfo { kunde, strasse, ort, auftrag, .. } = &self.doc.info;
+        if ![kunde, strasse, ort, auftrag].iter().all(|s| s.is_empty()) {
+            return;
+        }
+        if let Some(c) = frame::find_customer_file(drawing, &self.prefs).and_then(|f| frame::read_customer(&f)) {
+            let clean = self.saved == dxf::write_dxf(&self.doc);
+            let i = &mut self.doc.info;
+            (i.kunde, i.strasse, i.ort, i.auftrag) = (c.name, c.strasse, c.ort, c.auftrag);
+            // das Ergänzen beim Öffnen allein verlangt kein Speichern
+            if clean {
+                self.saved = dxf::write_dxf(&self.doc);
+            }
+        }
+    }
+
+    /// Einmal nach den Kundenangaben fragen, wenn es keine Kundendatei gibt.
+    fn ask_customer(&mut self, drawing: &Path) {
+        if self.prefs.frame_on && self.prefs.block_on && !self.title_asked && self.doc.info.kunde.is_empty() && frame::find_customer_file(drawing, &self.prefs).is_none() && !cfg!(test) && self.pending.is_none() {
+            self.title_asked = true;
+            self.open_title();
+        }
     }
 
     pub fn save_to(&mut self, path: PathBuf) -> bool {
@@ -89,7 +142,11 @@ impl App {
                 return false;
             }
         }
-        let bytes = dxf::write_dxf(&self.doc);
+        let before = self.doc.info.clone();
+        self.stamp(&target);
+        let prims = frame::layout(&self.doc, &self.prefs, &self.font, Some(&target));
+        let font = if self.font.data.is_some() { self.prefs.font_file.as_str() } else { "" };
+        let bytes = dxf::write_dxf_with(&self.doc, &prims, font);
         let number = match versions::archive(&target, &bytes, &self.version_folder(&target)) {
             Ok(n) => n,
             Err(e) => {
@@ -100,6 +157,7 @@ impl App {
                     .set_buttons(rfd::MessageButtons::YesNo)
                     .show();
                 if answer != rfd::MessageDialogResult::Yes {
+                    self.doc.info = before;
                     self.msg = "Nicht gespeichert".into();
                     return false;
                 }
@@ -110,13 +168,15 @@ impl App {
             Ok(()) => {
                 let note = number.map(|n| format!(" (vorheriger Stand: Version {n})")).unwrap_or_default();
                 self.msg = format!("Gespeichert als DXF: {}{note}", target.display());
-                self.saved = bytes;
+                self.saved = dxf::write_dxf(&self.doc);
                 self.file = Some(target.clone());
                 self.source = Some(target.clone());
                 self.remember(&target);
+                self.ask_customer(&target);
                 true
             }
             Err(e) => {
+                self.doc.info = before;
                 self.msg = format!("Speichern fehlgeschlagen: {e}");
                 false
             }
@@ -185,24 +245,26 @@ impl App {
 
     fn clear_doc(&mut self) {
         self.doc = self.fresh_doc();
-        self.text_h = self.doc.style.text_size;
+        self.apply_prefs();
         self.undo.clear();
         self.redo.clear();
         self.file = None;
         self.source = None;
+        (self.title_edit, self.title_asked) = (None, false);
         self.saved = dxf::write_dxf(&self.doc);
         self.cancel();
         self.msg = "Neue Zeichnung".into();
     }
 
     /// Leere Zeichnung mit den Vorgaben für Maßstab, Blatt und Größen
-    fn fresh_doc(&self) -> Drawing {
+    pub fn fresh_doc(&self) -> Drawing {
         let p = &self.prefs;
         let mut d = Drawing::default();
         d.style.scale = p.default_scale.max(1e-3);
         d.style.text_size = p.text_size.max(0.1);
         d.style.arrow_len = p.arrow_len.max(0.1);
-        d.sheet = Sheet { a3: p.default_a3, landscape: p.default_landscape };
+        (d.style.ext_len, d.style.offset_point, d.style.text_gap, d.style.offset_line, d.style.decimals) = (p.ext_len, p.offset_point, p.text_gap, p.offset_line, p.decimals.min(6));
+        d.sheet = Sheet { format: p.default_format, landscape: p.default_landscape, custom: (p.custom_w, p.custom_h) };
         d
     }
 
@@ -225,7 +287,7 @@ impl App {
             self.prefs = settings::read(f);
         }
         self.doc = self.fresh_doc();
-        self.text_h = self.doc.style.text_size;
+        self.apply_prefs();
         self.saved = dxf::write_dxf(&self.doc);
         let last = self.prefs.last_file.clone().filter(|_| self.prefs.load_last);
         if let Some(p) = open.or(last) {
@@ -277,101 +339,13 @@ impl App {
             }
         }
         self.settings_window(ctx);
+        self.title_window(ctx);
         self.versions_window(ctx);
-    }
-
-    pub fn open_settings(&mut self) {
-        if let Some(f) = &self.prefs_file {
-            self.prefs = settings::read(f);
-        }
-        self.prefs_edit = Some(self.prefs.clone());
-    }
-
-    fn settings_window(&mut self, ctx: &egui::Context) {
-        let Some(mut edit) = self.prefs_edit.take() else { return };
-        let (mut ok, mut cancel, mut open) = (false, false, true);
-        egui::Window::new("Einstellungen").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            ui.label("Standardverzeichnis für Zeichnungen:");
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut edit.drawing_dir).desired_width(340.0));
-                if ui.button("Auswählen …").clicked() {
-                    if let Some(d) = rfd::FileDialog::new().set_directory(&edit.drawing_dir).pick_folder() {
-                        edit.drawing_dir = d.display().to_string();
-                    }
-                }
-            });
-            if !edit.drawing_dir.trim().is_empty() && !Path::new(edit.drawing_dir.trim()).is_dir() {
-                ui.colored_label(egui::Color32::from_rgb(200, 90, 90), "Dieser Ordner ist nicht vorhanden.");
-            }
-            ui.add_space(4.0);
-            ui.label("Versionsverzeichnis für ältere Stände:");
-            ui.horizontal(|ui| {
-                let default = versions::root(&edit.drawing_dir, "").display().to_string();
-                ui.add(egui::TextEdit::singleline(&mut edit.version_dir).desired_width(340.0).hint_text(default));
-                if ui.button("Auswählen …").clicked() {
-                    if let Some(d) = rfd::FileDialog::new().set_directory(&edit.version_dir).pick_folder() {
-                        edit.version_dir = d.display().to_string();
-                    }
-                }
-            });
-            ui.add_space(4.0);
-            ui.separator();
-            ui.label("Vorgaben für neue Zeichnungen:");
-            egui::Grid::new("defaults").num_columns(2).show(ui, |ui| {
-                ui.label("Maßstab");
-                egui::ComboBox::from_id_salt("def_scale").selected_text(scale::label(edit.default_scale)).show_ui(ui, |ui| {
-                    for s in scale::SCALES {
-                        ui.selectable_value(&mut edit.default_scale, s, scale::label(s));
-                    }
-                });
-                ui.end_row();
-                ui.label("Blatt");
-                ui.horizontal(|ui| {
-                    ui.radio_value(&mut edit.default_a3, false, "A4");
-                    ui.radio_value(&mut edit.default_a3, true, "A3");
-                    ui.separator();
-                    ui.radio_value(&mut edit.default_landscape, true, "quer");
-                    ui.radio_value(&mut edit.default_landscape, false, "hoch");
-                });
-                ui.end_row();
-                ui.label("Texthöhe (mm auf Papier)");
-                ui.add(egui::DragValue::new(&mut edit.text_size).speed(0.1).range(1.0..=20.0));
-                ui.end_row();
-                ui.label("Pfeillänge (mm auf Papier)");
-                ui.add(egui::DragValue::new(&mut edit.arrow_len).speed(0.1).range(1.0..=20.0));
-                ui.end_row();
-            });
-            ui.separator();
-            ui.checkbox(&mut edit.load_last, "Zuletzt benutzte Zeichnung beim Start laden");
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ok = ui.button("Speichern").clicked();
-                cancel = ui.button("Abbrechen").clicked();
-            });
-        });
-        if ok {
-            self.prefs = edit.clone();
-            if let Some(file) = &self.prefs_file {
-                let result = settings::update(file, |s| {
-                    s.drawing_dir = edit.drawing_dir.clone();
-                    s.version_dir = edit.version_dir.clone();
-                    s.load_last = edit.load_last;
-                    (s.default_scale, s.default_a3, s.default_landscape) = (edit.default_scale, edit.default_a3, edit.default_landscape);
-                    (s.text_size, s.arrow_len) = (edit.text_size, edit.arrow_len);
-                });
-                self.msg = match result {
-                    Ok(_) => "Einstellungen gespeichert".into(),
-                    Err(e) => format!("Einstellungen nicht gespeichert: {e}"),
-                };
-            }
-        } else if open && !cancel {
-            self.prefs_edit = Some(edit);
-        }
     }
 }
 
 impl App {
-    fn version_root(&self) -> PathBuf {
+    pub fn version_root(&self) -> PathBuf {
         versions::root(&self.prefs.drawing_dir, &self.prefs.version_dir)
     }
 
@@ -392,7 +366,8 @@ impl App {
     fn open_version(&mut self) {
         let Some(path) = self.restore.take() else { return };
         match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| dxf::read_dxf(&b)) {
-            Ok(doc) => {
+            Ok(mut doc) => {
+                self.place(&mut doc);
                 self.doc = doc;
                 self.undo.clear();
                 self.redo.clear();
