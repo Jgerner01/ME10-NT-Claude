@@ -199,6 +199,8 @@ pub struct Dim {
     pub kind: DimKind,
     pub text: Option<String>,
     pub style: DimStyle,
+    /// von Hand verschobener Text (Ankerpunkt der Grundlinie); `None` = automatische Lage
+    pub text_at: Option<V>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -328,6 +330,14 @@ impl Dim {
                 }
                 let rot = readable(u.ang());
                 let up = V::from_angle(rot + PI / 2.0);
+                // neben die Maßlinie geschobener Text: Maßlinie bis unter den Text verlängern
+                if let Some(at) = self.text_at {
+                    let (s, off) = ((at - a).dot(dir), (at - a).dot(dir.perp()).abs());
+                    if len > 1e-9 && off <= 2.0 * h + st.text_gap && !(0.0..=len).contains(&s) {
+                        let (from, end) = if s < 0.0 { (a, s - tw / 2.0) } else { (b, s + tw / 2.0) };
+                        g.lines.push((from, a + dir * end));
+                    }
+                }
                 g.texts.push(TextPrim {
                     p: text_c + up * st.text_gap,
                     h,
@@ -420,7 +430,15 @@ impl Dim {
                 g.texts.push(TextPrim { p: pos, h, rot, s: txt, align: Align::Center });
             }
         }
+        if let (Some(at), Some(t)) = (self.text_at, g.texts.first_mut()) {
+            t.p = at;
+        }
         g
+    }
+
+    /// Ankerpunkt, an dem der Text ohne Verschieben stünde
+    pub fn default_text_at(&self) -> Option<V> {
+        Dim { text_at: None, ..self.clone() }.geometry().texts.first().map(|t| t.p)
     }
 
     pub fn defining_points(&self) -> Vec<V> {
@@ -609,6 +627,9 @@ impl Xf {
 
 impl Ent {
     pub fn transform(&mut self, xf: Xf) {
+        if let Kind::Dim(d) = &mut self.kind {
+            d.text_at = d.text_at.map(|t| xf.pt(t));
+        }
         match &mut self.kind {
             Kind::Line { a, b } => {
                 *a = xf.pt(*a);
@@ -678,11 +699,7 @@ impl Ent {
             }
             Kind::Poly { pts, closed } => poly_dist(pts, *closed, p),
             Kind::Hatch { pts, .. } => poly_dist(pts, true, p),
-            Kind::Text { p: tp, h, s, .. } => {
-                let w = h * 0.6 * s.chars().count() as f64;
-                let c = *tp + v(w / 2.0, h / 2.0);
-                (p.dist(c) - w.max(*h) / 2.0).max(0.0)
-            }
+            Kind::Text { p: tp, h, s, rot } => text_dist(p, *tp, *h, *rot, s, Align::Left),
             Kind::Dim(d) => {
                 let g = d.geometry();
                 let mut m = f64::MAX;
@@ -694,13 +711,7 @@ impl Ent {
                     m = m.min(poly_dist(&pts, false, p));
                 }
                 for t in &g.texts {
-                    let w = t.h * 0.6 * t.s.chars().count() as f64;
-                    let ctr = match t.align {
-                        Align::Center => t.p,
-                        Align::Left => t.p + V::from_angle(t.rot) * (w / 2.0),
-                        Align::Right => t.p - V::from_angle(t.rot) * (w / 2.0),
-                    } + V::from_angle(t.rot + PI / 2.0) * (t.h / 2.0);
-                    m = m.min((p.dist(ctr) - w / 2.0).max(0.0));
+                    m = m.min(text_dist(p, t.p, t.h, t.rot, &t.s, t.align));
                 }
                 m
             }
@@ -730,6 +741,23 @@ impl Ent {
             Kind::Dim(d) => d.defining_points(),
         }
     }
+}
+
+/// Abstand eines Punktes zum (gedrehten) Rechteck eines Textes; 0 innerhalb
+pub fn text_dist(p: V, anchor: V, h: f64, rot: f64, s: &str, align: Align) -> f64 {
+    let w = h * 0.6 * s.chars().count() as f64;
+    let d = p - anchor;
+    let u = V::from_angle(rot);
+    let x = d.dot(u)
+        + match align {
+            Align::Left => 0.0,
+            Align::Center => w / 2.0,
+            Align::Right => w,
+        };
+    let y = d.dot(u.perp());
+    let dx = (-x).max(x - w).max(0.0);
+    let dy = (-y).max(y - h).max(0.0);
+    dx.hypot(dy)
 }
 
 pub fn poly_dist(pts: &[V], closed: bool, p: V) -> f64 {
@@ -794,7 +822,8 @@ impl Ent {
             Kind::Circle { c, .. } | Kind::Arc { c, .. } => vec![*c],
             Kind::Poly { pts, .. } | Kind::Hatch { pts, .. } => pts.clone(),
             Kind::Text { p, .. } => vec![*p],
-            Kind::Dim(d) => d.defining_points(),
+            // ein verschobener Maßtext ist ein zusätzlicher Punkt (fürs Strecken)
+            Kind::Dim(d) => d.defining_points().into_iter().chain(d.text_at).collect(),
         }
     }
 
@@ -814,6 +843,7 @@ impl Ent {
                 }
             }
             Kind::Text { p, .. } => *p = np,
+            Kind::Dim(d) if d.text_at.is_some() && i == d.defining_points().len() => d.text_at = Some(np),
             Kind::Dim(d) => match &mut d.kind {
                 DimKind::Linear { p1, p2, q, .. } => match i {
                     0 => *p1 = np,

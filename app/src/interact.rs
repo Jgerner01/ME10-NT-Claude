@@ -1,4 +1,4 @@
-//! Zweck:    Bedienung mit der Maus auf der Zeichenfläche: Text an der Maus verschieben und in den
+//! Zweck:    Bedienung mit der Maus auf der Zeichenfläche: Texte und Maßtexte mit der Maus verschieben, Texte in den
 //!           genormten Höhen skalieren, Eingabe direkt in die Felder des Beschriftungsfeldes
 //! Hardware: Windows-PC
 //! Autor:    Johann Gerner
@@ -13,6 +13,18 @@ use eframe::egui;
 pub struct Held {
     pub index: usize,
     pub kind: Kind,
+    /// Ankerpunkt des Textes beim Aufnehmen
+    from: V,
+    /// Lage des Ankers gegenüber der Maus, damit der Text beim Aufnehmen nicht springt
+    grab: V,
+}
+
+fn anchor(kind: &Kind) -> Option<V> {
+    match kind {
+        Kind::Text { p, .. } => Some(*p),
+        Kind::Dim(d) => d.geometry().texts.first().map(|t| t.p),
+        _ => None,
+    }
 }
 
 /// Nächste Schrifthöhe der Reihe in Richtung des Mausrads (mm auf dem Papier)
@@ -25,27 +37,73 @@ pub fn step_height(sizes: &str, current: f64, up: bool) -> f64 {
 }
 
 impl App {
+    /// Text oder Maßtext unter der Maus
+    pub fn pick_text(&self, raw: V) -> Option<usize> {
+        let tol = 8.0 / self.view.s;
+        self.doc
+            .ents
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| self.doc.layers.get(e.layer).is_some_and(|l| l.visible))
+            .filter_map(|(i, e)| match &e.kind {
+                Kind::Text { .. } => Some((i, e.dist_to(raw))),
+                Kind::Dim(d) => d.geometry().texts.iter().map(|t| text_dist(raw, t.p, t.h, t.rot, &t.s, t.align)).min_by(f64::total_cmp).map(|d| (i, d)),
+                _ => None,
+            })
+            .filter(|(_, d)| *d <= tol)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
+    /// Text unter der Maus aufnehmen
+    pub fn grab_text(&mut self, raw: V) -> bool {
+        let Some(index) = self.pick_text(raw) else { return false };
+        let kind = self.doc.ents[index].kind.clone();
+        let Some(from) = anchor(&kind) else { return false };
+        self.held = Some(Held { index, kind, from, grab: from - raw });
+        true
+    }
+
+    /// Der aufgenommene Text, wie er bei der Mausposition `mouse` läge
+    pub fn held_at(&self, mouse: V) -> Option<Kind> {
+        let held = self.held.as_ref()?;
+        let mut at = mouse + held.grab;
+        if self.snap_grid {
+            let g = self.grid_step;
+            at = v((at.x / g).round() * g, (at.y / g).round() * g);
+        }
+        if self.ortho {
+            let d = at - held.from;
+            at = if d.x.abs() >= d.y.abs() { v(at.x, held.from.y) } else { v(held.from.x, at.y) };
+        }
+        let mut kind = held.kind.clone();
+        match &mut kind {
+            Kind::Text { p, .. } => *p = at,
+            // nahe der automatischen Lage rastet der Maßtext wieder dort ein
+            Kind::Dim(d) => d.text_at = (!d.default_text_at().is_some_and(|def| def.dist(at) <= 8.0 / self.view.s)).then_some(at),
+            _ => {}
+        }
+        Some(kind)
+    }
+
+    /// Aufgenommenen Text bei der Mausposition `mouse` absetzen
+    pub fn drop_held(&mut self, mouse: V) {
+        let Some(kind) = self.held_at(mouse) else { return };
+        let Some(held) = self.held.take() else { return };
+        let changed = self.doc.ents.get(held.index).is_some_and(|e| std::mem::discriminant(&e.kind) == std::mem::discriminant(&kind) && format!("{:?}", e.kind) != format!("{kind:?}"));
+        if changed {
+            self.push_undo();
+            self.doc.ents[held.index].kind = kind;
+        }
+    }
+
     /// Klick mit dem Text-Werkzeug: absetzen oder aufnehmen. `false`: neuer Text an dieser Stelle.
-    pub fn text_click(&mut self, p: V) -> bool {
-        if let Some(mut held) = self.held.take() {
-            if matches!(self.doc.ents.get(held.index).map(|e| &e.kind), Some(Kind::Text { .. })) {
-                if let Kind::Text { p: at, .. } = &mut held.kind {
-                    *at = p;
-                }
-                self.push_undo();
-                self.doc.ents[held.index].kind = held.kind;
-            }
+    pub fn text_click(&mut self) -> bool {
+        if self.held.is_some() {
+            self.drop_held(self.raw_cursor);
             return true;
         }
-        if self.pending_text.is_some() {
-            return false;
-        }
-        let tol = 8.0 / self.view.s;
-        let raw = self.raw_cursor;
-        let hit = self.doc.ents.iter().enumerate().filter(|(_, e)| matches!(e.kind, Kind::Text { .. }) && self.doc.layers.get(e.layer).is_some_and(|l| l.visible)).map(|(i, e)| (i, e.dist_to(raw))).filter(|(_, d)| *d <= tol).min_by(|a, b| a.1.total_cmp(&b.1));
-        let Some((index, _)) = hit else { return false };
-        self.held = Some(Held { index, kind: self.doc.ents[index].kind.clone() });
-        true
+        self.pending_text.is_none() && self.grab_text(self.raw_cursor)
     }
 
     /// Mausrad, solange ein Text an der Maus hängt
@@ -153,11 +211,37 @@ mod tests {
         let mut a = App::new(None, None);
         a.doc.ents.push(Ent { width: None, layer: 0, color: None, kind: Kind::Text { p: v(10.0, 10.0), h: 35.0, rot: 0.0, s: "Seite".into() } });
         a.tool = Tool::Text;
+        a.view.s = 1.0;
         a.raw_cursor = v(20.0, 20.0);
-        assert!(a.text_click(v(20.0, 20.0)) && a.held.is_some());
-        assert!(a.text_click(v(500.0, 300.0)) && a.held.is_none());
-        assert!(matches!(a.doc.ents[0].kind, Kind::Text { p, .. } if p == v(500.0, 300.0)));
+        assert!(a.text_click() && a.held.is_some());
+        a.raw_cursor = v(500.0, 300.0);
+        assert!(a.text_click() && a.held.is_none());
+        // der Text bleibt so an der Maus, wie er angefasst wurde
+        assert!(matches!(a.doc.ents[0].kind, Kind::Text { p, .. } if p == v(490.0, 290.0)));
         a.do_undo();
         assert!(matches!(a.doc.ents[0].kind, Kind::Text { p, .. } if p == v(10.0, 10.0)));
+    }
+
+    #[test]
+    fn a_dimension_text_can_be_dragged_saved_and_snaps_back() {
+        let mut a = App::new(None, None);
+        a.view.s = 1.0;
+        let kind = DimKind::Linear { p1: v(0.0, 0.0), p2: v(200.0, 0.0), q: v(100.0, -40.0), angle: 0.0 };
+        let dim = Dim { text_at: None, kind, text: None, style: DimStyle::default() };
+        let auto = dim.default_text_at().unwrap();
+        a.doc.ents = vec![Ent { width: None, layer: 0, color: None, kind: Kind::Dim(dim) }];
+        assert!(a.grab_text(auto));
+        a.drop_held(auto + v(150.0, 0.0));
+        let read = |d: &Drawing| match &d.ents[0].kind {
+            Kind::Dim(d) => (d.text_at, d.geometry().lines.len()),
+            _ => panic!("kein Maß"),
+        };
+        // verschoben, mit verlängerter Maßlinie
+        assert_eq!(read(&a.doc), (Some(auto + v(150.0, 0.0)), 4));
+        let back = crate::dxf::read_dxf(&crate::dxf::write_dxf(&a.doc)).unwrap();
+        assert!(read(&back).0.unwrap().dist(auto + v(150.0, 0.0)) < 1e-6);
+        assert!(a.grab_text(auto + v(150.0, 0.0)));
+        a.drop_held(auto + v(2.0, 1.0));
+        assert_eq!(read(&a.doc), (None, 3));
     }
 }

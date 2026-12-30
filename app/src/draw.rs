@@ -63,6 +63,39 @@ impl App {
         }
     }
 
+    /// Hilfslinien: Strichmuster in Bildschirmpunkten, damit es bei jeder Vergrößerung gleich aussieht.
+    fn draw_help(&self, painter: &egui::Painter, rect: Rect, e: &Ent, color: Color32, width: f32) {
+        let lt = LType::from_dxf(&self.prefs.help_ltype);
+        let factor = self.prefs.help_dash.clamp(0.5, 6.0);
+        let pat: Vec<f64> = lt.pattern().iter().enumerate().map(|(i, x)| if i % 2 == 0 { (x * factor).max(width as f64) } else { x * factor } / self.view.s).collect();
+        let (pts, closed) = match &e.kind {
+            Kind::Line { a, b } => {
+                let (lo, hi) = (self.view.s2w(rect, rect.left_bottom()), self.view.s2w(rect, rect.right_top()));
+                let Some((mut from, to)) = crate::helpline::clip(*a, *b, lo, hi) else { return };
+                if !pat.is_empty() {
+                    // Muster am Linienanfang ausrichten, sonst wandert es beim Verschieben der Ansicht
+                    let dir = (*b - *a).norm();
+                    from = from - dir * (from - *a).dot(dir).rem_euclid(pat.iter().sum());
+                }
+                (vec![from, to], false)
+            }
+            Kind::Circle { c, r } => {
+                let mut p = self.arc_path(*c, *r, 0.0, 0.0);
+                p.pop();
+                (p, true)
+            }
+            _ => return self.draw_ent(painter, rect, e, color, lt, width),
+        };
+        let stroke = Stroke::new(width, color);
+        if pat.is_empty() {
+            self.draw_path(painter, rect, &pts, closed, LType::Solid, color, width);
+        } else {
+            for s in self.dash_world(&pts, closed, &pat) {
+                painter.line_segment([self.view.w2s(rect, s[0]), self.view.w2s(rect, s[1])], stroke);
+            }
+        }
+    }
+
     fn arc_path(&self, c: V, r: f64, a0: f64, a1: f64) -> Vec<V> {
         let sweep = {
             let s = norm_ang(a1 - a0);
@@ -344,7 +377,7 @@ impl App {
         } else if tool == Tool::DimChain {
             if let Some((angle, q)) = self.chain {
                 if let Some(last) = self.pts.last() {
-                    let k = Kind::Dim(Dim { kind: DimKind::Linear { p1: *last, p2: self.cursor, q, angle }, text: None, style: self.doc.style.clone() });
+                    let k = Kind::Dim(Dim { text_at: None, kind: DimKind::Linear { p1: *last, p2: self.cursor, q, angle }, text: None, style: self.doc.style.clone() });
                     self.draw_ent(painter, rect, &tmp(k), prev_col, solid, 1.0);
                 }
             } else if !pp.is_empty() {
@@ -354,7 +387,7 @@ impl App {
                 } else if pp.len() >= 3 {
                     let d = pp[1] - pp[0];
                     let angle = if d.x.abs() >= d.y.abs() { 0.0 } else { PI / 2.0 };
-                    let k = Kind::Dim(Dim { kind: DimKind::Linear { p1: pp[0], p2: pp[1], q: pp[2], angle }, text: None, style: self.doc.style.clone() });
+                    let k = Kind::Dim(Dim { text_at: None, kind: DimKind::Linear { p1: pp[0], p2: pp[1], q: pp[2], angle }, text: None, style: self.doc.style.clone() });
                     self.draw_ent(painter, rect, &tmp(k), prev_col, solid, 1.0);
                 }
             }
@@ -427,18 +460,32 @@ impl App {
                 continue;
             }
             let (mut col, lt) = self.ent_color(e);
+            let help = self.doc.is_help(e);
             let mut w = e.width.map_or(1.0, |w| ((w * self.doc.style.scale * self.view.s) as f32).max(1.0));
+            if help {
+                col = aci(e.color.unwrap_or(self.prefs.help_color));
+                w = self.prefs.help_width.clamp(0.5, 6.0) as f32;
+            }
             if Some(i) == self.picked || Some(i) == hover_pick || Some(i) == self.boundary || self.sel.contains(&i) {
                 col = Color32::from_rgb(255, 160, 40);
                 w = w.max(2.0);
             }
-            self.draw_ent(&painter, rect, e, col, lt, w);
+            if help {
+                self.draw_help(&painter, rect, e, col, w);
+            } else {
+                self.draw_ent(&painter, rect, e, col, lt, w);
+            }
         }
 
-        if let Some(held) = &self.held {
-            if let Kind::Text { h, rot, s, .. } = &held.kind {
-                self.draw_text(&painter, rect, self.cursor, *h, *rot, s, Align::Left, Color32::from_rgb(255, 160, 40));
-            }
+        if let Some(kind) = self.held_at(self.raw_cursor) {
+            self.draw_ent(&painter, rect, &Ent { width: None, layer: 0, color: None, kind }, Color32::from_rgb(255, 160, 40), LType::Solid, 1.0);
+            self.snap_mark = None;
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        // Texte und Maßtexte lassen sich ohne Werkzeug oder mit dem Text-Werkzeug ziehen
+        let movable = matches!(self.tool, Tool::None | Tool::Text) && self.pending_text.is_none() && !self.move_sheet;
+        if movable && self.held.is_none() && resp.hovered() && self.pick_text(self.raw_cursor).is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
 
         // anklickbare Felder des Beschriftungsfeldes hervorheben
@@ -473,6 +520,26 @@ impl App {
 
         if self.move_sheet {
             self.drag_sheet(ui, &resp);
+            return;
+        }
+
+        if movable && self.held.is_none() && resp.drag_started_by(egui::PointerButton::Primary) {
+            if let Some(h) = ui.input(|i| i.pointer.press_origin()) {
+                if self.grab_text(self.view.s2w(rect, h)) {
+                    self.dragging_text = true;
+                    self.sel.clear();
+                }
+            }
+        }
+        if self.dragging_text {
+            if let Some(h) = resp.interact_pointer_pos() {
+                self.raw_cursor = self.view.s2w(rect, h);
+            }
+            if resp.drag_stopped_by(egui::PointerButton::Primary) || self.held.is_none() {
+                self.drop_held(self.raw_cursor);
+                self.dragging_text = false;
+                self.msg = self.prompt();
+            }
             return;
         }
 

@@ -101,6 +101,9 @@ Werden seine Elemente gelöscht, erscheint wieder der automatische Rahmen. Code:
   öffnet ein Klick auf *Kunde*, *Benennung* oder *Ersteller* die Eingabe. Kundendaten werden dabei in `kunde.txt`
   geschrieben (eigene Zeilen darin bleiben erhalten).
 - **Blattlage:** *Blatt verschieben* – ziehen, auf einen Punkt klicken (linke untere Blattecke) oder X/Y eintippen.
+- **Texte verschieben:** Ohne Werkzeug oder mit *Text* einen Text oder Maßtext mit gedrückter Maustaste ziehen. Die
+  Maßzahl rastet nahe ihrer automatischen Lage wieder ein; neben die Maßlinie geschoben, wird diese verlängert.
+  *Ortho* hält die Bewegung waagerecht oder senkrecht.
 - **Texte:** Mit dem Werkzeug *Text* einen vorhandenen Text anklicken: Er hängt an der Maus, das Mausrad wählt die
   Höhe (1,8 / 2,5 / 3,5 / 5 / 7 / 10 / 14 / 20 mm, einstellbar), der nächste Klick setzt ihn ab. Code: `src/interact.rs`.
 
@@ -118,4 +121,6 @@ Menü *HILFSLIN*: Kreuz, waagerecht, senkrecht, unter einem Winkel, durch zwei P
 Hilfskreise (Kurzbefehle `HL`, `HW`, `HS`, `HA`, `H2`, `HP`, `HK`). Schnittpunkte lassen sich fangen. Sie liegen auf
 dem Layer „Hilfslinien“, werden nie gedruckt, zählen nicht für Rahmen und Zentrieren und werden von *ALLES* und der
 Fensterauswahl nicht erfasst. Einzeln löschen mit *LÖSCHEN* und Klick, alle mit *ALLE LÖSCH*.
-Farbe, Strichart und Layername: *Einstellungen → Allgemein*. Code: `src/helpline.rs`.
+Einstellbar unter *Einstellungen → Allgemein*: Layername, Farbe, Strichart (durchgezogen, gestrichelt, gepunktet,
+strichpunktiert …), Linienstärke und Strichlänge (Feinheit). Das Muster wird in Bildschirmpunkten gezeichnet und
+sieht deshalb bei jeder Vergrößerung gleich aus. Code: `src/helpline.rs`.

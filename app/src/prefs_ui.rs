@@ -159,6 +159,8 @@ impl App {
                             }
                         });
                         ui.end_row();
+                        number(ui, "Linienstärke (Bildpunkte)", &mut edit.help_width, 0.5..=6.0);
+                        number(ui, "Strichlänge (klein = fein)", &mut edit.help_dash, 0.5..=6.0);
                     });
                 }
                 Tab::Sheet => {

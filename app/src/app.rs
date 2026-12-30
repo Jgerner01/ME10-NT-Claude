@@ -242,6 +242,8 @@ pub struct App {
     /// Rückfrage „Rahmen in einen Layer übernehmen?“ offen
     pub adopt_offer: bool,
     pub held: Option<crate::interact::Held>,
+    /// der gehaltene Text wird gerade mit gedrückter Taste gezogen
+    pub dragging_text: bool,
     /// angesammelte Rasterungen des Mausrads
     /// Richtung der Hilfslinie „Winkel“ in Grad
     pub help_angle: f64,
@@ -335,6 +337,7 @@ impl App {
             title_asked: false,
             adopt_offer: false,
             held: None,
+            dragging_text: false,
             help_angle: 45.0,
             wheel: 0.0,
             raw_cursor: v(0.0, 0.0),
@@ -448,8 +451,9 @@ impl App {
             Tool::ArcCSE => ["Bogen: Mittelpunkt", "Bogen: Anfangspunkt", "Bogen: Endpunkt (gegen den Uhrzeigersinn)"][n.min(2)].into(),
             Tool::Text => match &self.held {
                 Some(crate::interact::Held { kind: Kind::Text { h, .. }, .. }) => format!("Text hängt an der Maus: klicken setzt ab, Mausrad ändert die Höhe (jetzt {} mm), Rechtsklick bricht ab", (h / self.doc.style.scale * 100.0).round() / 100.0),
+                Some(_) => "Maßtext hängt an der Maus: klicken setzt ab, Rechtsklick bricht ab".into(),
                 _ if self.pending_text.is_some() => "Text: Text eintippen und Enter drücken".into(),
-                _ => "Text: Position wählen oder vorhandenen Text anklicken".into(),
+                _ => "Text: Position wählen oder vorhandenen Text bzw. Maßtext anklicken oder ziehen".into(),
             },
             Tool::Hatch => if n < 3 { format!("Schraffur: Umrisspunkt {} wählen", n + 1) } else { "Schraffur: weiterer Punkt oder Enter/rechte Maustaste = fertig".into() },
             Tool::DimH | Tool::DimV | Tool::DimAl => ["Bemaßung: ersten Punkt wählen", "Bemaßung: zweiten Punkt wählen", "Bemaßung: Lage der Maßlinie wählen"][n.min(2)].into(),
@@ -476,7 +480,7 @@ impl App {
         let n = pts.len();
         let st = self.doc.style.clone();
         let text = self.dim_text_opt();
-        let dim =|kind: DimKind| Some(vec![Kind::Dim(Dim { kind, text: text.clone(), style: st.clone() })]);
+        let dim =|kind: DimKind| Some(vec![Kind::Dim(Dim { text_at: None, kind, text: text.clone(), style: st.clone() })]);
         match tool {
             Tool::Line if n >= 2 => Some(vec![Kind::Line { a: pts[0], b: pts[1] }]),
             Tool::LineH if n >= 2 => Some(vec![Kind::Line { a: pts[0], b: v(pts[1].x, pts[0].y) }]),
@@ -561,7 +565,7 @@ impl App {
             self.msg = self.prompt();
             return;
         }
-        if self.tool == Tool::Text && self.text_click(p) {
+        if self.tool == Tool::Text && self.text_click() {
             self.msg = self.prompt();
             return;
         }
@@ -608,7 +612,7 @@ impl App {
                 if let Some((angle, q)) = self.chain {
                     let last = self.pts[self.pts.len() - 1];
                     let st = self.doc.style.clone();
-                    let k = Kind::Dim(Dim { kind: DimKind::Linear { p1: last, p2: p, q, angle }, text: self.dim_text_opt(), style: st });
+                    let k = Kind::Dim(Dim { text_at: None, kind: DimKind::Linear { p1: last, p2: p, q, angle }, text: self.dim_text_opt(), style: st });
                     self.add_kinds(vec![k]);
                     self.pts = vec![p];
                 } else {
@@ -618,7 +622,7 @@ impl App {
                         let angle = if d.x.abs() >= d.y.abs() { 0.0 } else { PI / 2.0 };
                         let q = self.pts[2];
                         let st = self.doc.style.clone();
-                        let k = Kind::Dim(Dim { kind: DimKind::Linear { p1: self.pts[0], p2: self.pts[1], q, angle }, text: self.dim_text_opt(), style: st });
+                        let k = Kind::Dim(Dim { text_at: None, kind: DimKind::Linear { p1: self.pts[0], p2: self.pts[1], q, angle }, text: self.dim_text_opt(), style: st });
                         let second = self.pts[1];
                         self.add_kinds(vec![k]);
                         self.chain = Some((angle, q));

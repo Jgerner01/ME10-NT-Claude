@@ -76,6 +76,10 @@ pub struct Settings {
     pub help_layer: String,
     pub help_color: u8,
     pub help_ltype: String,
+    /// Linienstärke der Hilfslinien am Bildschirm (Bildpunkte)
+    pub help_width: f64,
+    /// Streckfaktor des Strichmusters: klein = fein
+    pub help_dash: f64,
 
     /// Linienfang beim Programmstart eingeschaltet
     pub line_snap: bool,
@@ -138,6 +142,8 @@ impl Default for Settings {
             help_layer: "Hilfslinien".into(),
             help_color: 6,
             help_ltype: "DASHED".into(),
+            help_width: 1.0,
+            help_dash: 1.5,
             line_snap: true,
             snap_radius: 10.0,
             default_a3: false,

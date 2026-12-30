@@ -200,7 +200,7 @@ mod tests {
         d.style.scale = 20.0;
         let style = DimStyle::default();
         let kind = DimKind::Linear { p1: v(0.0, 0.0), p2: v(2000.0, 0.0), q: v(1000.0, -200.0), angle: 0.0 };
-        d.ents.push(Ent { width: None, layer: 0, color: None, kind: Kind::Dim(Dim { kind, text: None, style }) });
+        d.ents.push(Ent { width: None, layer: 0, color: None, kind: Kind::Dim(Dim { text_at: None, kind, text: None, style }) });
         d.apply_dim_sizes();
         let Kind::Dim(dim) = &d.ents[0].kind else { panic!() };
         assert_eq!(dim.geometry().texts[0].h, 70.0);

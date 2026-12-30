@@ -377,6 +377,10 @@ pub fn write_dxf_with(doc: &Drawing, frame: &[Prim], font_file: &str) -> Vec<u8>
                 w.g(1001, "ME10NT");
                 w.i(1070, match d.style.arrow { ArrowMode::Auto => 0, ArrowMode::Inside => 1, ArrowMode::Outside => 2 });
                 w.i(1070, d.style.arrow_fill as i64);
+                if let Some(at) = d.text_at {
+                    w.f(1040, at.x);
+                    w.f(1040, at.y);
+                }
             }
         }
     }
@@ -740,7 +744,12 @@ fn entity_kinds(r: &RawEnt, blocks: &HashMap<String, Vec<RawEnt>>, depth: usize,
                     style.arrow = match arrow { 1 => ArrowMode::Inside, 2 => ArrowMode::Outside, _ => ArrowMode::Auto };
                     style.arrow_fill = fill != 0;
                 }
-                push(Kind::Dim(Dim { kind, text, style }));
+                let at: Vec<f64> = r.d.iter().filter(|p| p.0 == 1040).filter_map(|p| p.1.trim().parse().ok()).collect();
+                let text_at = match at[..] {
+                    [x, y] if r.s(1001) == Some("ME10NT") => Some(v(x, y)),
+                    _ => None,
+                };
+                push(Kind::Dim(Dim { kind, text, style, text_at }));
             } else if let Some(name) = r.s(2) {
                 // fall back to the geometry stored in the dimension's block
                 if let Some(ents) = blocks.get(name) {
@@ -979,7 +988,7 @@ mod tests {
         d.info = TitleInfo { kunde: "Familie Müller".into(), benennung: "Schrank".into(), version: 3, ..Default::default() };
         let style = DimStyle { arrow: ArrowMode::Outside, arrow_fill: false, ..d.style.clone() };
         let kind = DimKind::Angle { vtx: v(0.0, 0.0), p1: v(40.0, 0.0), p2: v(30.0, 30.0), q: v(30.0, 8.0) };
-        d.ents.push(Ent { width: None, layer: 0, color: None, kind: Kind::Dim(Dim { kind, text: None, style }) });
+        d.ents.push(Ent { width: None, layer: 0, color: None, kind: Kind::Dim(Dim { text_at: None, kind, text: None, style }) });
         let back = read_dxf(&write_dxf(&d)).unwrap();
         assert_eq!((back.style.scale, back.style.text_size, back.style.decimals, back.style.offset_line), (20.0, 5.0, 0, 9.0));
         assert_eq!(back.sheet, d.sheet);
@@ -1004,11 +1013,11 @@ mod tests {
         d.ents.push(mk(Kind::Arc { c: v(0.0, 0.0), r: 20.0, a0: 0.0, a1: 1.2 }, 0));
         d.ents.push(mk(Kind::Hatch { pts: vec![v(10.0, 10.0), v(30.0, 10.0), v(30.0, 25.0), v(10.0, 25.0)], angle: 0.785, dist: 2.0 }, 0));
         d.ents.push(mk(Kind::Text { p: v(60.0, 50.0), h: 3.5, rot: 0.0, s: "Bohrung \u{c4}".into() }, 0));
-        d.ents.push(mk(Kind::Dim(Dim { kind: DimKind::Linear { p1: v(0.0, 0.0), p2: v(100.0, 0.0), q: v(50.0, -12.0), angle: 0.0 }, text: None, style: st.clone() }), 1));
-        d.ents.push(mk(Kind::Dim(Dim { kind: DimKind::Linear { p1: v(100.0, 0.0), p2: v(100.0, 60.0), q: v(115.0, 30.0), angle: PI / 2.0 }, text: None, style: st.clone() }), 1));
-        d.ents.push(mk(Kind::Dim(Dim { kind: DimKind::Diameter { c: v(50.0, 30.0), r: 12.0, q: v(58.0, 36.0) }, text: None, style: st.clone() }), 1));
-        d.ents.push(mk(Kind::Dim(Dim { kind: DimKind::Radius { c: v(0.0, 0.0), r: 20.0, q: v(30.0, 22.0) }, text: None, style: st.clone() }), 1));
-        d.ents.push(mk(Kind::Dim(Dim { kind: DimKind::Angle { vtx: v(0.0, 0.0), p1: v(40.0, 0.0), p2: v(30.0, 30.0), q: v(30.0, 8.0) }, text: None, style: st.clone() }), 1));
+        d.ents.push(mk(Kind::Dim(Dim { text_at: None, kind: DimKind::Linear { p1: v(0.0, 0.0), p2: v(100.0, 0.0), q: v(50.0, -12.0), angle: 0.0 }, text: None, style: st.clone() }), 1));
+        d.ents.push(mk(Kind::Dim(Dim { text_at: None, kind: DimKind::Linear { p1: v(100.0, 0.0), p2: v(100.0, 60.0), q: v(115.0, 30.0), angle: PI / 2.0 }, text: None, style: st.clone() }), 1));
+        d.ents.push(mk(Kind::Dim(Dim { text_at: None, kind: DimKind::Diameter { c: v(50.0, 30.0), r: 12.0, q: v(58.0, 36.0) }, text: None, style: st.clone() }), 1));
+        d.ents.push(mk(Kind::Dim(Dim { text_at: None, kind: DimKind::Radius { c: v(0.0, 0.0), r: 20.0, q: v(30.0, 22.0) }, text: None, style: st.clone() }), 1));
+        d.ents.push(mk(Kind::Dim(Dim { text_at: None, kind: DimKind::Angle { vtx: v(0.0, 0.0), p1: v(40.0, 0.0), p2: v(30.0, 30.0), q: v(30.0, 8.0) }, text: None, style: st.clone() }), 1));
         let bytes = write_dxf(&d);
         std::fs::create_dir_all("shots").unwrap();
         std::fs::write("shots/demo.dxf", &bytes).unwrap();

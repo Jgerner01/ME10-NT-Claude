@@ -60,6 +60,7 @@ impl App {
         let n = doc.ents.len();
         self.place(&mut doc);
         self.doc = doc;
+        self.restyle_help();
         (self.title_edit, self.title_asked, self.adopt_offer, self.field_edit) = (None, false, false, None);
         self.undo.clear();
         self.redo.clear();
@@ -378,6 +379,7 @@ impl App {
             Ok(mut doc) => {
                 self.place(&mut doc);
                 self.doc = doc;
+                self.restyle_help();
                 self.undo.clear();
                 self.redo.clear();
                 self.cancel();
