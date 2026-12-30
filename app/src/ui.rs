@@ -21,8 +21,9 @@ impl App {
                         self.sel_layer = i;
                     }
                     ui.checkbox(&mut self.doc.layers[i].visible, "").on_hover_text("sichtbar");
-                    let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-                    ui.painter().rect_filled(r, 0.0, aci(self.doc.layers[i].color));
+                    if let Some(c) = crate::layers::color_button(ui, self.doc.layers[i].color, 14.0) {
+                        self.set_layer_color(i, c);
+                    }
                     let sel = self.sel_layer == i;
                     let name = self.doc.layers[i].name.clone();
                     if ui.selectable_label(sel, name).clicked() {
@@ -41,18 +42,23 @@ impl App {
         if ui.text_edit_singleline(&mut name).changed() && !name.is_empty() {
             self.doc.layers[i].name = name;
         }
-        let cur_col = BASIC_COLORS.iter().find(|c| c.0 == self.doc.layers[i].color).map(|c| c.1).unwrap_or("Farbe");
-        egui::ComboBox::from_id_salt("lcol").selected_text(cur_col).show_ui(ui, |ui| {
-            for (n, s) in BASIC_COLORS {
-                ui.selectable_value(&mut self.doc.layers[i].color, n, s);
+        ui.horizontal(|ui| {
+            let color = self.doc.layers[i].color;
+            if let Some(c) = crate::layers::color_button(ui, color, 18.0) {
+                self.set_layer_color(i, c);
             }
+            ui.label(crate::layers::color_name(color));
         });
+        let before = self.doc.layers[i].ltype;
         let lt_label = self.doc.layers[i].ltype.label();
         egui::ComboBox::from_id_salt("lltype").selected_text(lt_label).show_ui(ui, |ui| {
             for lt in LType::ALL {
                 ui.selectable_value(&mut self.doc.layers[i].ltype, lt, lt.label());
             }
         });
+        if self.doc.layers[i].ltype != before {
+            self.keep_help_style(i);
+        }
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.new_layer).desired_width(80.0));
             if ui.button("Neu").clicked() && !self.new_layer.trim().is_empty() {
@@ -134,6 +140,10 @@ impl App {
                     self.erase_selection();
                     ui.close();
                 }
+                if ui.button("Eigenschaften der Auswahl …").clicked() {
+                    self.open_props();
+                    ui.close();
+                }
                 if ui.button("Auswahl auf aktuellen Layer").clicked() {
                     self.selection_to_layer();
                     ui.close();
@@ -175,7 +185,7 @@ impl App {
                 let c = std::mem::take(&mut self.cmd);
                 self.exec_cmd(&c);
                 r.request_focus();
-            } else if self.prefs_edit.is_none() && self.title_edit.is_none() && self.field_edit.is_none() && ui.memory(|m| m.focused().is_none()) {
+            } else if self.props.is_none() && self.prefs_edit.is_none() && self.title_edit.is_none() && self.field_edit.is_none() && ui.memory(|m| m.focused().is_none()) {
                 r.request_focus();
             }
             self.cmd_focus = r.has_focus();
@@ -227,7 +237,7 @@ impl eframe::App for App {
         self.frame += 1;
 
         let (esc, f3, f7, f8, undo) = ctx.input(|i| (i.key_pressed(Key::Escape), i.key_pressed(Key::F3), i.key_pressed(Key::F7), i.key_pressed(Key::F8), i.modifiers.command && i.key_pressed(Key::Z)));
-        if esc {
+        if esc && self.props.is_none() {
             if self.pts.is_empty() && self.picked.is_none() && self.dim_circ.is_none() && self.chain.is_none() && self.pending_text.is_none() && self.held.is_none() {
                 self.cancel();
                 self.tool = Tool::None;
@@ -247,7 +257,8 @@ impl eframe::App for App {
             self.ortho = !self.ortho;
         }
         // Tasten für die Zeichnung nur, wenn gerade nirgends Text bearbeitet wird
-        let free = self.cmd.is_empty() && (self.cmd_focus || ctx.memory(|m| m.focused().is_none()));
+        let window = self.props.is_some() || self.prefs_edit.is_some() || self.title_edit.is_some() || self.field_edit.is_some();
+        let free = !window && self.cmd.is_empty() && (self.cmd_focus || ctx.memory(|m| m.focused().is_none()));
         if undo && free {
             self.do_undo();
         }

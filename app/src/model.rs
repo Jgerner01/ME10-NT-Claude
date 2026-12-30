@@ -494,6 +494,10 @@ pub struct Drawing {
     pub info: TitleInfo,
     /// Beschriftungsfeld an oder aus; `None` = Vorgabe aus den Einstellungen
     pub block: Option<bool>,
+    /// Nullpunkt, auf den sich Abstände von Hilfslinien beziehen
+    pub zero: V,
+    /// Richtung der Linie, auf der er liegt (Bogenmaß)
+    pub zero_dir: Option<f64>,
 }
 
 impl Default for Drawing {
@@ -511,6 +515,8 @@ impl Default for Drawing {
             origin: v(0.0, 0.0),
             info: TitleInfo::default(),
             block: None,
+            zero: v(0.0, 0.0),
+            zero_dir: None,
         }
     }
 }

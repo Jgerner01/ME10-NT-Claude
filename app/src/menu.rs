@@ -28,6 +28,8 @@ pub enum Act {
     Center,
     Explode,
     ToLayer,
+    Props,
+    ArrayTotal,
     Redo,
     SnapLine,
     Print,
@@ -35,6 +37,7 @@ pub enum Act {
     TitleData,
     AdoptFrame,
     HelpClear,
+    ZeroReset,
     Undo,
     Cancel,
     Confirm,
@@ -126,7 +129,13 @@ pub fn sub_menu(id: MenuId) -> (&'static str, Vec<Row>) {
                 Gap,
                 Two(c("DEHNEN", Cmd, t(Tool::Stretch)), c("AUFLÖSEN", Cmd, Act::Explode)),
                 Two(c("STUTZEN", Cmd, t(Tool::Trim)), c("VERLÄNGERN", Cmd, t(Tool::Extend))),
-                Two(c("AUF LAYER", Cmd, Act::ToLayer), E),
+                Two(c("ECKE", Cmd, t(Tool::Corner)), c("RUNDUNG", Cmd, t(Tool::Fillet))),
+                Two(c("FASE", Cmd, t(Tool::Chamfer)), E),
+                Gap,
+                Two(c("REIHE", Sub, t(Tool::Array)), c("Anzahl", Opt, Act::Ask(Input::ArrayCount))),
+                Two(c("Gesamtlänge", Opt, Act::ArrayTotal), E),
+                Gap,
+                Two(c("EIGENSCH", Cmd, Act::Props), c("AUF LAYER", Cmd, Act::ToLayer)),
             ],
         ),
         MenuId::Bemassen => (
@@ -174,6 +183,8 @@ pub fn sub_menu(id: MenuId) -> (&'static str, Vec<Row>) {
                 Two(c("Waagerecht", Opt, t(Tool::HelpH)), c("Senkrecht", Opt, t(Tool::HelpV))),
                 Two(c("Winkel", Opt, t(Tool::HelpAngle)), c("2 Punkte", Opt, t(Tool::Help2P))),
                 Two(c("Parallel", Opt, t(Tool::HelpPar)), c("Kreis", Opt, t(Tool::HelpCircle))),
+                Gap,
+                Two(c("NULLPUNKT", Cmd, t(Tool::HelpZero)), c("auf 0 / 0", Opt, Act::ZeroReset)),
                 Gap,
                 Two(c("ALLE LÖSCH", Red, Act::HelpClear), E),
             ],
@@ -268,6 +279,7 @@ impl App {
             Act::DimEinfach => self.tool == self.dim_orient,
             Act::Arrow(m) => self.doc.style.arrow == m,
             Act::Center => self.base_center,
+            Act::ArrayTotal => self.array_total,
             Act::SnapLine => self.snap_obj && self.snap_line,
             Act::Snap => self.snap_obj,
             Act::Grid => self.show_grid,
@@ -314,6 +326,7 @@ impl App {
                     Input::TextSize => format!("Texthöhe eintippen (jetzt {})", self.text_h),
                     Input::TextAngle => format!("Textwinkel in Grad eintippen (jetzt {})", self.text_rot),
                     Input::HatchAngle => format!("Schraffurwinkel in Grad eintippen (jetzt {})", self.hatch_angle),
+                    Input::ArrayCount => format!("Anzahl der Reihe einschließlich Original eintippen (jetzt {})", self.array_count),
                     Input::HatchDist => format!("Schraffurabstand eintippen (jetzt {})", self.hatch_dist),
                 };
             }
@@ -335,6 +348,11 @@ impl App {
             }
             Act::Explode => self.explode_selection(),
             Act::ToLayer => self.selection_to_layer(),
+            Act::Props => self.open_props(),
+            Act::ArrayTotal => {
+                self.array_total = !self.array_total;
+                self.msg = self.prompt();
+            }
             Act::Redo => self.do_redo(),
             Act::SnapLine => {
                 self.snap_line = !(self.snap_obj && self.snap_line);
@@ -345,6 +363,7 @@ impl App {
             Act::TitleData => self.open_title(),
             Act::AdoptFrame => self.adopt_offer = true,
             Act::HelpClear => self.clear_help(),
+            Act::ZeroReset => self.reset_zero(),
             Act::Undo => self.do_undo(),
             Act::Cancel => {
                 self.cancel();
@@ -462,6 +481,9 @@ impl App {
             let (title, rows) = sub_menu(self.menu);
             Self::title_bar(ui, title);
             self.draw_rows(ui, &rows, &mut act);
+            if self.menu == MenuId::Hilf {
+                self.help_panel(ui);
+            }
             ui.add_space(6.0);
             Self::title_bar(ui, "FENSTER");
             self.draw_rows(ui, &window_menu(), &mut act);

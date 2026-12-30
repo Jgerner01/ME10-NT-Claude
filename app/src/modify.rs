@@ -9,6 +9,8 @@ use crate::model::*;
 pub enum Op {
     Xf { xf: Xf, copy: bool, connect: bool },
     Stretch { lo: V, hi: V, d: V },
+    /// Kopien im Abstand `d`; `count` zählt das Original mit
+    Array { d: V, count: usize },
 }
 
 #[derive(Default)]
@@ -91,8 +93,21 @@ impl App {
             },
             Tool::Stretch => if n == 0 { "Strecken: Bezugspunkt wählen".into() } else { "Strecken: Zielpunkt wählen".into() },
             Tool::Offset => if self.picked.is_none() { "Parallel: Linie, Kreis oder Bogen anklicken (Abstand vorher eintippen möglich)".into() } else { "Parallel: Seite bzw. Punkt wählen, durch den die Parallele geht".into() },
-            Tool::Trim => if self.boundary.is_none() { "Stutzen: Begrenzung anklicken".into() } else { "Stutzen: Linie an dem Teil anklicken, der wegfällt (Enter = Ende)".into() },
-            Tool::Extend => if self.boundary.is_none() { "Verlängern: Begrenzung anklicken".into() } else { "Verlängern: Linie nahe dem Ende anklicken, das verlängert wird (Enter = Ende)".into() },
+            Tool::Trim => if self.boundary.is_none() { "Stutzen: Begrenzung anklicken".into() } else { "Stutzen: Linie, Rechteck, Kreis oder Bogen an dem Teil anklicken, der wegfällt (Enter = Ende)".into() },
+            Tool::Extend => if self.boundary.is_none() { "Verlängern: Begrenzung anklicken".into() } else { "Verlängern: Linie oder Bogen nahe dem Ende anklicken, das verlängert wird (Enter = Ende)".into() },
+            t if t.is_corner() => {
+                let what = match self.corner_how() {
+                    crate::corner::How::Corner => "Ecke".to_string(),
+                    crate::corner::How::Round(r) => format!("Rundung R{r} (anderen Radius eintippen)"),
+                    crate::corner::How::Cut(d) => format!("Fase {d} mm (anderes Maß eintippen)"),
+                };
+                if self.picked.is_none() { format!("{what}: erste Linie an dem Teil anklicken, der bleibt") } else { format!("{what}: zweite Linie anklicken") }
+            }
+            Tool::Array => match (n, self.array_total) {
+                (0, _) => format!("Reihe mit {} Stück: Bezugspunkt wählen", self.array_count),
+                (_, false) => format!("Reihe mit {} Stück: Lage des zweiten Elements wählen oder Abstand eintippen", self.array_count),
+                (_, true) => format!("Reihe mit {} Stück: Lage des letzten Elements wählen oder Gesamtlänge eintippen", self.array_count),
+            },
             Tool::LineH | Tool::LineV => if n == 0 { format!("{}: Startpunkt wählen", t.label()) } else { format!("{}: Länge/Endpunkt wählen", t.label()) },
             Tool::LineNorm => if self.picked.is_none() { "Lotrechte: Linie anklicken".into() } else { "Lotrechte: Punkt wählen, von dem aus das Lot gefällt wird".into() },
             Tool::HatchAuto => "Schraffur: geschlossene Kontur (Polylinie, Rechteck oder Kreis) anklicken".into(),
@@ -101,7 +116,7 @@ impl App {
         };
         // eingeschaltete Optionen anzeigen, damit sie nicht unbemerkt weiterwirken
         let mut notes = vec![];
-        if matches!(t, Tool::Move | Tool::Copy | Tool::Stretch) && self.axis != 0 {
+        if matches!(t, Tool::Move | Tool::Copy | Tool::Stretch | Tool::Array) && self.axis != 0 {
             notes.push(if self.axis == 1 { "nur waagerecht" } else { "nur senkrecht" });
         }
         if matches!(t, Tool::Move | Tool::Rotate | Tool::Mirror | Tool::Scale) && self.keep_orig {
@@ -354,6 +369,15 @@ impl App {
                     }
                 }
             }
+            Op::Array { d, count } => {
+                for n in 1..*count {
+                    for &i in &self.sel {
+                        let mut e = self.doc.ents[i].clone();
+                        e.transform(Xf::Move(*d * n as f64));
+                        ch.add.push(e);
+                    }
+                }
+            }
             Op::Stretch { lo, hi, d } => {
                 let inside = |p: V| p.x >= lo.x - EPS && p.x <= hi.x + EPS && p.y >= lo.y - EPS && p.y <= hi.y + EPS;
                 let mut moved = vec![];
@@ -400,6 +424,13 @@ impl App {
         }
     }
 
+    /// Reihe vom Bezugspunkt zum Punkt `p`
+    fn array_op(&self, p: V) -> Op {
+        let d = self.constrain(p - self.pts[0]);
+        let count = self.array_count.max(2);
+        Op::Array { d: if self.array_total { d * (1.0 / (count - 1) as f64) } else { d }, count }
+    }
+
     pub fn preview_op(&self) -> Option<Op> {
         if !self.sel_done {
             return None;
@@ -421,6 +452,7 @@ impl App {
                 }
                 Some(Op::Xf { xf: Xf::Scale(self.pts[0], c.dist(self.pts[0]) / r), copy: self.keep_orig, connect: self.connect })
             }
+            Tool::Array if n == 1 => Some(self.array_op(c)),
             Tool::Stretch if n == 1 => self.stretch_win.map(|(lo, hi)| Op::Stretch { lo, hi, d: self.constrain(c - self.pts[0]) }),
             _ => None,
         }
@@ -460,6 +492,14 @@ impl App {
                     if copy && self.multiple {
                         self.pts.truncate(1);
                     } else {
+                        self.cancel();
+                    }
+                }
+                Tool::Array if n == 2 => {
+                    if self.constrain(p - self.pts[0]).len() < EPS {
+                        self.pts.pop();
+                    } else {
+                        self.apply(self.array_op(p));
                         self.cancel();
                     }
                 }
@@ -539,58 +579,11 @@ impl App {
                 true
             }
             Tool::Trim | Tool::Extend => {
-                let Some(bi) = self.boundary else {
-                    self.boundary = self.pick(p, tol);
-                    return true;
-                };
-                let Some(ti) = self.pick(p, tol) else {
-                    self.msg = "Nichts gefunden".into();
-                    return true;
-                };
-                if ti == bi {
-                    self.msg = "Die Begrenzung selbst kann nicht bearbeitet werden".into();
-                    return true;
-                }
-                let Kind::Line { a, b } = self.doc.ents[ti].kind.clone() else {
-                    self.msg = "Stutzen und Verlängern gehen nur bei Linien".into();
-                    return true;
-                };
-                let len = a.dist(b);
-                if len < EPS {
-                    return true;
-                }
-                let dir = (b - a) * (1.0 / len);
-                let param = |q: V| (q - a).dot(dir); // distance from a along the line
-                let hits: Vec<f64> = line_hits(a, b, &self.doc.ents[bi]).iter().map(|q| param(*q)).collect();
-                let tc = param(p).clamp(0.0, len);
-                let newk: Option<Vec<Kind>> = if self.tool == Tool::Trim {
-                    let before = hits.iter().cloned().filter(|t| *t > EPS && *t < tc).fold(None, |m: Option<f64>, t| Some(m.map_or(t, |x| x.max(t))));
-                    let after = hits.iter().cloned().filter(|t| *t < len - EPS && *t > tc).fold(None, |m: Option<f64>, t| Some(m.map_or(t, |x| x.min(t))));
-                    match (before, after) {
-                        (Some(t0), Some(t1)) => Some(vec![Kind::Line { a, b: a + dir * t0 }, Kind::Line { a: a + dir * t1, b }]),
-                        (None, Some(t1)) => Some(vec![Kind::Line { a: a + dir * t1, b }]),
-                        (Some(t0), None) => Some(vec![Kind::Line { a, b: a + dir * t0 }]),
-                        _ => None,
-                    }
-                } else if tc >= len / 2.0 {
-                    hits.iter().cloned().filter(|t| *t > len + EPS).fold(None, |m: Option<f64>, t| Some(m.map_or(t, |x| x.min(t)))).map(|t| vec![Kind::Line { a, b: a + dir * t }])
-                } else {
-                    hits.iter().cloned().filter(|t| *t < -EPS).fold(None, |m: Option<f64>, t| Some(m.map_or(t, |x| x.max(t)))).map(|t| vec![Kind::Line { a: a + dir * t, b }])
-                };
-                match newk {
-                    Some(ks) => {
-                        self.push_undo();
-                        let (layer, color, width) = (self.doc.ents[ti].layer, self.doc.ents[ti].color, self.doc.ents[ti].width);
-                        self.doc.ents.remove(ti);
-                        // keep the index of the boundary valid
-                        let new_bi = if bi > ti { bi - 1 } else { bi };
-                        for k in ks {
-                            self.doc.ents.push(Ent { layer, color, kind: k, width });
-                        }
-                        self.boundary = Some(new_bi);
-                    }
-                    None => self.msg = "Kein Schnittpunkt mit der Begrenzung gefunden".into(),
-                }
+                self.trim_click(self.raw_cursor, tol);
+                true
+            }
+            t if t.is_corner() => {
+                self.corner_click(self.raw_cursor, tol);
                 true
             }
             Tool::LineNorm => {
@@ -647,12 +640,20 @@ impl App {
                 self.cancel();
                 true
             }
+            Tool::Fillet if x > 0.0 => {
+                self.fillet_radius = x;
+                true
+            }
+            Tool::Chamfer if x > 0.0 => {
+                self.chamfer = x;
+                true
+            }
             Tool::Offset if x > 0.0 => {
                 self.offset_dist = Some(x);
                 self.msg = format!("Parallel-Abstand {} – Element anklicken, dann Seite wählen", x);
                 true
             }
-            Tool::Move | Tool::Copy | Tool::Stretch if self.sel_done && n == 1 => {
+            Tool::Move | Tool::Copy | Tool::Stretch | Tool::Array if self.sel_done && n == 1 => {
                 let dir = (self.cursor - self.pts[0]).norm();
                 let p = self.pts[0] + dir * x;
                 self.modify_click(p)
@@ -678,7 +679,7 @@ impl App {
             }
             return true;
         }
-        if matches!(t, Tool::Offset | Tool::Trim | Tool::Extend) {
+        if matches!(t, Tool::Offset | Tool::Trim | Tool::Extend) || t.is_corner() {
             self.cancel();
             return true;
         }
@@ -807,6 +808,25 @@ mod tests {
         a.sel = vec![0, 1, 2, 3];
         a.apply(Op::Xf { xf: Xf::Move(v(10.0, 5.0)), copy: false, connect: true });
         assert_eq!(a.doc.ents[4].vertices(), vec![v(10.0, 5.0), v(50.0, 5.0), v(40.0, 35.0), v(40.0, 13.0)]);
+    }
+
+    #[test]
+    fn a_row_of_holes_by_pitch_and_by_total_length() {
+        let mut a = App::new(None, None);
+        let hole = Ent { layer: 0, color: None, width: None, kind: Kind::Circle { c: v(37.0, 64.0), r: 2.5 } };
+        for (total, typed) in [(false, "32"), (true, "128")] {
+            a.doc.ents = vec![hole.clone()];
+            a.array_total = total;
+            a.sel = vec![0];
+            a.set_tool(Tool::Array);
+            a.exec_cmd("37;64");
+            a.cursor = v(37.0, 500.0);
+            a.exec_cmd(typed);
+            assert_eq!(a.doc.ents.len(), 5);
+            assert!(a.doc.ents[4].vertices()[0].dist(v(37.0, 192.0)) < 1e-9);
+        }
+        a.do_undo();
+        assert_eq!(a.doc.ents.len(), 1);
     }
 
     #[test]

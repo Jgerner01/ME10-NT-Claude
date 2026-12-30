@@ -64,6 +64,10 @@ pub enum Tool {
     Offset,
     Trim,
     Extend,
+    Corner,
+    Fillet,
+    Chamfer,
+    Array,
     LineH,
     LineV,
     LineNorm,
@@ -76,6 +80,7 @@ pub enum Tool {
     Help2P,
     HelpPar,
     HelpCircle,
+    HelpZero,
 }
 
 /// Which of the right-hand menus is shown (ME10 style: main menu column + sub menu column).
@@ -100,6 +105,7 @@ pub enum Input {
     TextAngle,
     HatchAngle,
     HatchDist,
+    ArrayCount,
 }
 
 impl Tool {
@@ -133,6 +139,10 @@ impl Tool {
             Tool::Offset => "Parallel",
             Tool::Trim => "Stutzen",
             Tool::Extend => "Verlängern",
+            Tool::Corner => "Ecke",
+            Tool::Fillet => "Rundung",
+            Tool::Chamfer => "Fase",
+            Tool::Array => "Reihe",
             Tool::LineH => "Linie waagerecht",
             Tool::LineV => "Linie senkrecht",
             Tool::LineNorm => "Linie lotrecht",
@@ -145,15 +155,20 @@ impl Tool {
             Tool::Help2P => "Hilfslinie 2 Punkte",
             Tool::HelpPar => "Hilfsparallele",
             Tool::HelpCircle => "Hilfskreis",
+            Tool::HelpZero => "Nullpunkt setzen",
         }
     }
     /// tools that pick one single element
     pub fn needs_pick(self) -> bool {
-        matches!(self, Tool::DimRad | Tool::DimDia | Tool::Offset | Tool::Trim | Tool::Extend | Tool::LineNorm | Tool::HatchAuto)
+        matches!(self, Tool::DimRad | Tool::DimDia | Tool::Offset | Tool::Trim | Tool::Extend | Tool::LineNorm | Tool::HatchAuto) || self.is_corner()
+    }
+    /// verbindet zwei Linien an ihrer Ecke
+    pub fn is_corner(self) -> bool {
+        matches!(self, Tool::Corner | Tool::Fillet | Tool::Chamfer)
     }
     /// tools that work on a selection (click or window)
     pub fn is_sel_tool(self) -> bool {
-        matches!(self, Tool::Erase | Tool::Move | Tool::Copy | Tool::Rotate | Tool::Mirror | Tool::Scale | Tool::Stretch)
+        matches!(self, Tool::Erase | Tool::Move | Tool::Copy | Tool::Rotate | Tool::Mirror | Tool::Scale | Tool::Stretch | Tool::Array)
     }
 }
 
@@ -262,6 +277,19 @@ pub struct App {
     pub base_center: bool,
     /// die Auswahl wird gerade mit gedrückter Taste gezogen
     pub drag_sel: bool,
+    /// Eingabefeld „Abstand zum Nullpunkt“
+    pub help_dist: String,
+    /// Radius der Rundung und Länge der Fase in mm
+    pub fillet_radius: f64,
+    pub chamfer: f64,
+    /// Reihe: Anzahl einschließlich Original; `array_total`: der Zielpunkt ist das letzte Element
+    pub array_count: usize,
+    pub array_total: bool,
+    /// Klick auf die erste Linie einer Ecke
+    pub pick_at: V,
+    /// Hinweis zum letzten Klick; steht vor der nächsten Aufforderung
+    pub note: Option<String>,
+    pub props: Option<crate::props::Props>,
     /// die Eingabezeile hat den Tastaturfokus
     pub cmd_focus: bool,
     // ME10 style menu state
@@ -354,6 +382,14 @@ impl App {
             keep_orig: false,
             base_center: false,
             drag_sel: false,
+            help_dist: String::new(),
+            fillet_radius: 10.0,
+            chamfer: 5.0,
+            array_count: 5,
+            array_total: false,
+            pick_at: v(0.0, 0.0),
+            note: None,
+            props: None,
             cmd_focus: true,
             menu: MenuId::Erstell,
             dim_orient: Tool::DimAl,
@@ -579,6 +615,9 @@ impl App {
         }
         if self.modify_click(p) {
             self.msg = self.prompt();
+            if let Some(note) = self.note.take() {
+                self.msg = format!("{note}. {}", self.msg);
+            }
             return;
         }
         if matches!(self.tool, Tool::DimRad | Tool::DimDia) && self.dim_circ.is_none() {
@@ -638,7 +677,7 @@ impl App {
                     }
                 }
             }
-            Tool::Move | Tool::Copy | Tool::Rotate | Tool::Mirror | Tool::Scale | Tool::Stretch | Tool::Offset | Tool::Trim | Tool::Extend | Tool::Erase | Tool::LineNorm | Tool::HatchAuto => {}
+            Tool::Move | Tool::Copy | Tool::Rotate | Tool::Mirror | Tool::Scale | Tool::Stretch | Tool::Offset | Tool::Trim | Tool::Extend | Tool::Corner | Tool::Fillet | Tool::Chamfer | Tool::Array | Tool::Erase | Tool::LineNorm | Tool::HatchAuto => {}
             Tool::ZoomWin => {
                 self.pts.push(p);
                 if self.pts.len() == 2 {
@@ -752,6 +791,13 @@ impl App {
                     Some(x) => self.hatch_dist = x,
                     None => self.msg = "Bitte eine Zahl größer 0 eintippen".into(),
                 },
+                Input::ArrayCount => match num.filter(|x| (2.0..=1000.0).contains(x)) {
+                    Some(x) => self.array_count = x as usize,
+                    None => {
+                        self.msg = "Bitte eine Anzahl von 2 bis 1000 eintippen".into();
+                        return;
+                    }
+                },
             }
             if num.is_some() || matches!(kind, Input::Prefix | Input::Postfix | Input::DimText) {
                 let label = match kind {
@@ -762,6 +808,7 @@ impl App {
                     Input::TextAngle => "Textwinkel",
                     Input::HatchAngle => "Schraffurwinkel",
                     Input::HatchDist => "Schraffurabstand",
+                    Input::ArrayCount => "Anzahl",
                 };
                 self.msg = format!("{label} gesetzt: {s}");
             }
@@ -782,9 +829,16 @@ impl App {
         }
         // hier wird eine Zahl erwartet: „0,5“ ist ein Dezimalbruch, kein Punkt
         let scaling = self.tool == Tool::Scale && self.sel_done && self.pts.len() == 1;
-        let number = if scaling {
+        let number = if matches!(self.tool, Tool::HelpH | Tool::HelpV) {
+            // eine Zahl ist der Abstand zum Nullpunkt, „x;y“ bleibt ein Punkt
+            if crate::helpline::distances(&s).is_some_and(|l| l.len() == 1) {
+                self.help_at(&s);
+                return;
+            }
+            None
+        } else if scaling {
             crate::modify::parse_factor(&s)
-        } else if (self.tool == Tool::Rotate && self.sel_done && self.pts.len() == 1) || matches!(self.tool, Tool::Offset | Tool::HelpAngle | Tool::HelpPar) {
+        } else if (self.tool == Tool::Rotate && self.sel_done && self.pts.len() == 1) || (self.tool == Tool::Array && self.sel_done && self.pts.len() == 1) || matches!(self.tool, Tool::Offset | Tool::Fillet | Tool::Chamfer | Tool::HelpAngle | Tool::HelpPar) {
             s.replace(',', ".").parse().ok()
         } else {
             None
@@ -826,7 +880,12 @@ impl App {
             "HA" => Some(Tool::HelpAngle),
             "H2" => Some(Tool::Help2P),
             "HP" => Some(Tool::HelpPar),
+            "H0" | "NULLPUNKT" => Some(Tool::HelpZero),
             "HK" => Some(Tool::HelpCircle),
+            "ECKE" => Some(Tool::Corner),
+            "RUNDUNG" | "ABRUNDEN" | "FILLET" => Some(Tool::Fillet),
+            "FASE" | "CHAMFER" => Some(Tool::Chamfer),
+            "REIHE" | "LOCHREIHE" | "ARRAY" => Some(Tool::Array),
             "STUTZEN" | "TRIM" => Some(Tool::Trim),
             "VERLAENGERN" | "VERLÄNGERN" | "EXTEND" => Some(Tool::Extend),
             _ => None,
@@ -842,6 +901,7 @@ impl App {
             "Z" | "ZOOM" | "EINPASSEN" => self.zoom_fit(),
             "ALLES" => self.select_all(),
             "AUFLÖSEN" | "AUFLOESEN" => self.explode_selection(),
+            "EIGENSCHAFTEN" | "EIG" => self.open_props(),
             "AUFLAYER" => self.selection_to_layer(),
             "RASTER" | "GRID" => self.show_grid = !self.show_grid,
             "FANG" | "SNAP" => self.snap_obj = !self.snap_obj,

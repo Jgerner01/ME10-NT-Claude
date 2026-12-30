@@ -112,6 +112,12 @@ fn write_info(w: &mut W, doc: &Drawing) {
     if let Some(on) = doc.block {
         put("feld", u8::from(on).to_string());
     }
+    if doc.zero != v(0.0, 0.0) || doc.zero_dir.is_some() {
+        put("nullpunkt", format!("{};{}", fmt_g(doc.zero.x), fmt_g(doc.zero.y)));
+    }
+    if let Some(dir) = doc.zero_dir {
+        put("nullrichtung", dir.to_string());
+    }
     for l in doc.layers.iter().filter(|l| l.frame) {
         put("rahmenlayer", aci_name_ok(&l.name));
     }
@@ -139,6 +145,8 @@ fn read_info(doc: &mut Drawing, comment: &str) {
         }
         "blatt" => doc.origin = pair().unwrap_or(doc.origin),
         "version" => doc.info.version = val.parse().unwrap_or(0),
+        "nullpunkt" => doc.zero = pair().unwrap_or(doc.zero),
+        "nullrichtung" => doc.zero_dir = val.parse().ok(),
         "feld" => doc.block = Some(val == "1"),
         _ => {
             if let Some((_, text)) = doc.info.texts().into_iter().find(|(k, _)| *k == key) {
@@ -812,7 +820,7 @@ pub fn read_dxf(bytes: &[u8]) -> Result<Drawing, String> {
     if prs.is_empty() {
         return Err("Keine DXF-Daten gefunden".into());
     }
-    let mut doc = Drawing { layers: vec![Layer { name: "0".into(), color: 7, ltype: LType::Solid, visible: true, frame: false, help: false }], ents: vec![], cur_layer: 0, style: DimStyle::default(), sheet: Sheet::default(), origin: v(f64::NAN, f64::NAN), info: TitleInfo::default(), block: None };
+    let mut doc = Drawing { layers: vec![Layer { name: "0".into(), color: 7, ltype: LType::Solid, visible: true, frame: false, help: false }], ents: vec![], cur_layer: 0, style: DimStyle::default(), sheet: Sheet::default(), origin: v(f64::NAN, f64::NAN), info: TitleInfo::default(), block: None, zero: v(0.0, 0.0), zero_dir: None };
     for p in prs.iter().filter(|p| p.0 == 999) {
         read_info(&mut doc, &p.1);
     }

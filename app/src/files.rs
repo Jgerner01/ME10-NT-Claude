@@ -350,6 +350,7 @@ impl App {
         self.title_window(ctx);
         self.adopt_window(ctx);
         self.field_window(ctx);
+        self.props_window(ctx);
         self.versions_window(ctx);
     }
 }

@@ -83,6 +83,10 @@ pub struct Settings {
 
     /// Ändern: angeschlossene Linien und Maße mitziehen (Startzustand)
     pub connect: bool,
+    /// Vorgaben für Rundung, Fase (mm) und Anzahl einer Reihe
+    pub fillet_radius: f64,
+    pub chamfer: f64,
+    pub array_count: f64,
     /// Linienfang beim Programmstart eingeschaltet
     pub line_snap: bool,
     /// Fangbereich um den Mauszeiger in Bildpunkten
@@ -147,6 +151,9 @@ impl Default for Settings {
             help_width: 1.0,
             help_dash: 1.5,
             connect: true,
+            fillet_radius: 10.0,
+            chamfer: 5.0,
+            array_count: 5.0,
             line_snap: true,
             snap_radius: 10.0,
             default_a3: false,

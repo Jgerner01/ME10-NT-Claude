@@ -65,7 +65,7 @@ impl App {
 
     /// Hilfslinien: Strichmuster in Bildschirmpunkten, damit es bei jeder Vergrößerung gleich aussieht.
     fn draw_help(&self, painter: &egui::Painter, rect: Rect, e: &Ent, color: Color32, width: f32) {
-        let lt = LType::from_dxf(&self.prefs.help_ltype);
+        let lt = self.ent_color(e).1;
         let factor = self.prefs.help_dash.clamp(0.5, 6.0);
         let pat: Vec<f64> = lt.pattern().iter().enumerate().map(|(i, x)| if i % 2 == 0 { (x * factor).max(width as f64) } else { x * factor } / self.view.s).collect();
         let (pts, closed) = match &e.kind {
@@ -447,7 +447,7 @@ impl App {
         }
 
         let selecting = self.tool == Tool::None || (self.tool.is_sel_tool() && !self.sel_done);
-        let hover_pick = if (self.tool.needs_pick() && self.picked.is_none() && self.dim_circ.is_none()) || (selecting && self.win_start.is_none()) {
+        let hover_pick = if (self.tool.needs_pick() && (self.picked.is_none() || self.tool.is_corner()) && self.dim_circ.is_none()) || (selecting && self.win_start.is_none()) {
             resp.hover_pos().and_then(|h| self.pick(self.view.s2w(rect, h), 8.0 / self.view.s))
         } else {
             None
@@ -463,7 +463,6 @@ impl App {
             let help = self.doc.is_help(e);
             let mut w = e.width.map_or(1.0, |w| ((w * self.doc.style.scale * self.view.s) as f32).max(1.0));
             if help {
-                col = aci(e.color.unwrap_or(self.prefs.help_color));
                 w = self.prefs.help_width.clamp(0.5, 6.0) as f32;
             }
             if Some(i) == self.picked || Some(i) == hover_pick || Some(i) == self.boundary || self.sel.contains(&i) {
@@ -477,6 +476,7 @@ impl App {
             }
         }
 
+        self.draw_zero(&painter, rect);
         if let Some(kind) = self.held_at(self.raw_cursor) {
             self.draw_ent(&painter, rect, &Ent { width: None, layer: 0, color: None, kind }, Color32::from_rgb(255, 160, 40), LType::Solid, 1.0);
             self.snap_mark = None;
@@ -604,6 +604,14 @@ impl App {
 
         if let (true, Some((f, ..)), Some(at)) = (resp.clicked_by(egui::PointerButton::Primary), field, resp.interact_pointer_pos()) {
             self.open_field(f, at);
+        } else if self.tool == Tool::None && resp.double_clicked_by(egui::PointerButton::Primary) {
+            // Doppelklick: Eigenschaften des Elements
+            if let Some(i) = self.pick(self.raw_cursor, 8.0 / self.view.s) {
+                if !self.sel.contains(&i) {
+                    self.sel = vec![i];
+                }
+                self.open_props();
+            }
         } else if resp.clicked_by(egui::PointerButton::Primary) {
             if let Some(h) = resp.interact_pointer_pos() {
                 let raw = self.view.s2w(rect, h);
@@ -615,7 +623,7 @@ impl App {
         if resp.clicked_by(egui::PointerButton::Secondary) {
             if matches!(self.tool, Tool::Poly | Tool::Hatch) && !self.pts.is_empty() {
                 self.finish();
-            } else if (self.tool.is_sel_tool() || matches!(self.tool, Tool::Offset | Tool::Trim | Tool::Extend))
+            } else if (self.tool.is_sel_tool() || self.tool.is_corner() || matches!(self.tool, Tool::Offset | Tool::Trim | Tool::Extend))
                 && (!self.sel.is_empty() || self.sel_done || !self.pts.is_empty() || self.picked.is_some() || self.boundary.is_some())
             {
                 self.finish();

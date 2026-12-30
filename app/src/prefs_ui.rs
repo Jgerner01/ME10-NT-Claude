@@ -49,11 +49,18 @@ fn folder(ui: &mut Ui, value: &mut String, hint: String) {
 
 impl App {
     /// Vorgaben, die auch während der Sitzung gelten, übernehmen.
+    fn apply_corner_prefs(&mut self) {
+        self.fillet_radius = self.prefs.fillet_radius.max(0.1);
+        self.chamfer = self.prefs.chamfer.max(0.1);
+        self.array_count = self.prefs.array_count.clamp(2.0, 1000.0) as usize;
+    }
+
     pub fn apply_prefs(&mut self) {
         self.text_h = self.doc.style.text_size;
         self.grid_step = self.prefs.grid_step.max(0.1);
         self.snap_line = self.prefs.line_snap;
         self.connect = self.prefs.connect;
+        self.apply_corner_prefs();
         self.hatch_angle = self.prefs.hatch_angle;
         self.hatch_dist = self.prefs.hatch_dist.max(0.1);
         self.load_font();
@@ -140,6 +147,11 @@ impl App {
                     ui.separator();
                     ui.strong("Ändern");
                     ui.checkbox(&mut edit.connect, "Anschluss: anliegende Linien und Maße mitziehen");
+                    egui::Grid::new("modify").num_columns(2).show(ui, |ui| {
+                        number(ui, "Rundung: Radius (mm)", &mut edit.fillet_radius, 0.1..=10000.0);
+                        number(ui, "Fase (mm)", &mut edit.chamfer, 0.1..=10000.0);
+                        number(ui, "Reihe: Anzahl", &mut edit.array_count, 2.0..=1000.0);
+                    });
                     ui.separator();
                     ui.strong("Fang");
                     ui.checkbox(&mut edit.line_snap, "Linienfang: Punkte auf Linien und Rechteckseiten fangen");
@@ -315,7 +327,11 @@ impl App {
             if edit.line_snap != self.prefs.line_snap {
                 self.snap_line = edit.line_snap;
             }
+            let corner = (edit.fillet_radius, edit.chamfer, edit.array_count) != (self.prefs.fillet_radius, self.prefs.chamfer, self.prefs.array_count);
             self.prefs = edit.clone();
+            if corner {
+                self.apply_corner_prefs();
+            }
             self.restyle_help();
             self.load_font();
             if let Some(file) = &self.prefs_file {

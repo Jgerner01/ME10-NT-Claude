@@ -119,7 +119,15 @@ Werden seine Elemente gelöscht, erscheint wieder der automatische Rahmen. Code:
   oder zwei Bezugspunkte. Maße zeigen danach die neuen Werte.
 - **AUFLÖSEN** macht aus Rechtecken und Polylinien einzelne Linien, **AUF LAYER** legt die Auswahl auf den aktuellen Layer.
 
-Code: `src/modify.rs`.
+- **ECKE, RUNDUNG, FASE:** Zwei Linien oder Rechteckseiten an den Teilen anklicken, die bleiben. Radius bzw. Fase vorher
+  eintippen. Ein abgerundetes Rechteck wird dabei in Linien aufgelöst, eine Fase bleibt im Rechteck.
+- **STUTZEN, VERLÄNGERN:** Erst die Begrenzung, dann das Element anklicken: Linien, Linienzüge und Bögen; Stutzen auch
+  für Rechtecke und Kreise (zwei Schnittpunkte nötig).
+- **REIHE:** Auswahl, Bezugspunkt, dann Lage des zweiten Elements oder Abstand (Lochreihe: `32`). *Anzahl* zählt das
+  Original mit; mit *Gesamtlänge* bestimmt der zweite Punkt das letzte Element.
+- **EIGENSCH** oder Doppelklick: Layer, Farbe, Text, Schrifthöhe, Maßtext, Pfeile, Radius und Schraffur der Auswahl.
+
+Code: `src/modify.rs`, `src/corner.rs`, `src/props.rs`. Vorgaben: *Einstellungen → Allgemein*.
 
 ## Fang
 
@@ -129,12 +137,23 @@ einen solchen Punkt, ein gelbes Kreuz „irgendwo auf der Linie“. Mit *Ortho* 
 senkrechte Richtung die Linie trifft. Kreise und Bögen fängt der Linienfang nicht. Startzustand und Fangbereich:
 *Einstellungen → Allgemein*.
 
+## Layer
+
+Ein Klick auf das Farbfeld eines Layers öffnet die Farbtafel. Die gewählte Farbe gilt für den Layer und seinen ganzen
+Inhalt; Elemente mit eigener Farbe werden zurückgesetzt. Code: `src/layers.rs`.
+
 ## Hilfslinien
 
 Menü *HILFSLIN*: Kreuz, waagerecht, senkrecht, unter einem Winkel, durch zwei Punkte, parallel zu einer Kante und
 Hilfskreise (Kurzbefehle `HL`, `HW`, `HS`, `HA`, `H2`, `HP`, `HK`). Schnittpunkte lassen sich fangen. Sie liegen auf
 dem Layer „Hilfslinien“, werden nie gedruckt, zählen nicht für Rahmen und Zentrieren und werden von *ALLES* und der
 Fensterauswahl nicht erfasst. Einzeln löschen mit *LÖSCHEN* und Klick, alle mit *ALLE LÖSCH*.
+
+**Abstand zum Nullpunkt:** *NULLPUNKT* und eine beliebige Linie, Hilfslinie oder einen Punkt anklicken, dann im Feld
+*Abstand* den Wert eingeben. Mehrere Abstände mit Semikolon trennen (`100; 350`), negative gehen nach unten bzw. links.
+Es gilt die gewählte Art (waagerecht, senkrecht, Winkel, Kreuz `x; y`, Kreis = Radius), sonst parallel zur Nulllinie.
+Der Nullpunkt wird in der DXF gespeichert.
+
 Einstellbar unter *Einstellungen → Allgemein*: Layername, Farbe, Strichart (durchgezogen, gestrichelt, gepunktet,
 strichpunktiert …), Linienstärke und Strichlänge (Feinheit). Das Muster wird in Bildschirmpunkten gezeichnet und
 sieht deshalb bei jeder Vergrößerung gleich aus. Code: `src/helpline.rs`.
