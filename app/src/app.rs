@@ -1,0 +1,847 @@
+use crate::dxf;
+use crate::geom::*;
+use crate::mi;
+use crate::model::*;
+use eframe::egui::{self, vec2, Color32};
+use std::f64::consts::PI;
+use std::path::PathBuf;
+
+// ------------------------------------------------------------------ colours
+
+pub fn aci(n: u8) -> Color32 {
+    match n {
+        1 => Color32::from_rgb(255, 0, 0),
+        2 => Color32::from_rgb(255, 255, 0),
+        3 => Color32::from_rgb(0, 255, 0),
+        4 => Color32::from_rgb(0, 255, 255),
+        5 => Color32::from_rgb(60, 90, 255),
+        6 => Color32::from_rgb(255, 0, 255),
+        7 | 0 => Color32::WHITE,
+        8 => Color32::from_gray(128),
+        9 => Color32::from_gray(192),
+        10..=249 => {
+            let idx = (n - 10) as usize;
+            let hue = (idx / 10) as f32 * 15.0;
+            let k = idx % 10;
+            let sat = if k % 2 == 0 { 1.0 } else { 0.5 };
+            let val = [1.0, 1.0, 0.65, 0.65, 0.5, 0.5, 0.3, 0.3, 0.15, 0.15][k];
+            let hsv = egui::ecolor::Hsva::new(hue / 360.0, sat, val, 1.0);
+            Color32::from(egui::Rgba::from(hsv))
+        }
+        _ => Color32::from_gray(((n as u32 - 250) * 25 + 50).min(255) as u8),
+    }
+}
+
+pub const BASIC_COLORS: [(u8, &str); 8] = [(7, "Weiß"), (1, "Rot"), (2, "Gelb"), (3, "Grün"), (4, "Cyan"), (5, "Blau"), (6, "Magenta"), (8, "Grau")];
+
+// ------------------------------------------------------------------ tools
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tool {
+    None,
+    Line,
+    Rect,
+    Poly,
+    Circle,
+    Circle2P,
+    Circle3P,
+    Arc3,
+    ArcCSE,
+    Text,
+    Hatch,
+    DimH,
+    DimV,
+    DimAl,
+    DimChain,
+    DimRad,
+    DimDia,
+    DimAng,
+    Erase,
+    Move,
+    Copy,
+    Rotate,
+    Mirror,
+    Scale,
+    Stretch,
+    Offset,
+    Trim,
+    Extend,
+    LineH,
+    LineV,
+    LineNorm,
+    HatchAuto,
+    ZoomWin,
+}
+
+/// Which of the right-hand menus is shown (ME10 style: main menu column + sub menu column).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum MenuId {
+    Erstell,
+    Bemassen,
+    Schraffur,
+    Text,
+    Datei,
+    Aendern,
+}
+
+/// A value that is asked for in the input line.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Input {
+    Prefix,
+    Postfix,
+    DimText,
+    TextSize,
+    TextAngle,
+    HatchAngle,
+    HatchDist,
+}
+
+impl Tool {
+    pub fn label(self) -> &'static str {
+        match self {
+            Tool::None => "",
+            Tool::Line => "Linie",
+            Tool::Rect => "Rechteck",
+            Tool::Poly => "Polylinie",
+            Tool::Circle => "Kreis M-R",
+            Tool::Circle2P => "Kreis 2 Punkte",
+            Tool::Circle3P => "Kreis 3 Punkte",
+            Tool::Arc3 => "Bogen 3 Punkte",
+            Tool::ArcCSE => "Bogen M-A-E",
+            Tool::Text => "Text",
+            Tool::Hatch => "Schraffur",
+            Tool::DimH => "Horizontal",
+            Tool::DimV => "Vertikal",
+            Tool::DimAl => "Parallel",
+            Tool::DimChain => "Kette",
+            Tool::DimRad => "Radius",
+            Tool::DimDia => "Durchmesser",
+            Tool::DimAng => "Winkel",
+            Tool::Erase => "Löschen",
+            Tool::Move => "Verschieben",
+            Tool::Copy => "Kopieren",
+            Tool::Rotate => "Drehen",
+            Tool::Mirror => "Spiegeln",
+            Tool::Scale => "Skalieren",
+            Tool::Stretch => "Strecken",
+            Tool::Offset => "Parallel",
+            Tool::Trim => "Stutzen",
+            Tool::Extend => "Verlängern",
+            Tool::LineH => "Linie waagerecht",
+            Tool::LineV => "Linie senkrecht",
+            Tool::LineNorm => "Linie lotrecht",
+            Tool::HatchAuto => "Schraffur auto",
+            Tool::ZoomWin => "Zoom Fenster",
+        }
+    }
+    /// tools that pick one single element
+    pub fn needs_pick(self) -> bool {
+        matches!(self, Tool::DimRad | Tool::DimDia | Tool::Offset | Tool::Trim | Tool::Extend | Tool::LineNorm | Tool::HatchAuto)
+    }
+    /// tools that work on a selection (click or window)
+    pub fn is_sel_tool(self) -> bool {
+        matches!(self, Tool::Erase | Tool::Move | Tool::Copy | Tool::Rotate | Tool::Mirror | Tool::Scale | Tool::Stretch)
+    }
+}
+
+pub const DRAW_TOOLS: [Tool; 10] = [Tool::Line, Tool::Rect, Tool::Poly, Tool::Circle, Tool::Circle2P, Tool::Circle3P, Tool::Arc3, Tool::ArcCSE, Tool::Text, Tool::Hatch];
+pub const DIM_TOOLS: [Tool; 7] = [Tool::DimH, Tool::DimV, Tool::DimAl, Tool::DimChain, Tool::DimRad, Tool::DimDia, Tool::DimAng];
+pub const EDIT_TOOLS: [Tool; 10] = [Tool::Erase, Tool::Move, Tool::Copy, Tool::Rotate, Tool::Mirror, Tool::Scale, Tool::Stretch, Tool::Offset, Tool::Trim, Tool::Extend];
+
+// ------------------------------------------------------------------ view
+
+#[derive(Clone, Copy)]
+pub struct View {
+    pub c: V,
+    pub s: f64,
+}
+
+impl View {
+    pub fn w2s(&self, rect: egui::Rect, p: V) -> egui::Pos2 {
+        egui::pos2(rect.center().x + ((p.x - self.c.x) * self.s) as f32, rect.center().y - ((p.y - self.c.y) * self.s) as f32)
+    }
+    pub fn s2w(&self, rect: egui::Rect, p: egui::Pos2) -> V {
+        v(self.c.x + (p.x - rect.center().x) as f64 / self.s, self.c.y - (p.y - rect.center().y) as f64 / self.s)
+    }
+}
+
+pub struct FileDlg {
+    pub dir: PathBuf,
+    pub name: String,
+    pub save: bool,
+    pub msg: String,
+}
+
+pub struct App {
+    pub doc: Drawing,
+    pub undo: Vec<Drawing>,
+    pub redo: Vec<Drawing>,
+    pub view: View,
+    pub tool: Tool,
+    pub pts: Vec<V>,
+    pub picked: Option<usize>,
+    pub dim_circ: Option<(V, f64)>,
+    pub chain: Option<(f64, V)>,
+    pub pending_text: Option<V>,
+    pub cmd: String,
+    pub msg: String,
+    pub snap_obj: bool,
+    pub snap_grid: bool,
+    pub show_grid: bool,
+    pub ortho: bool,
+    pub grid_step: f64,
+    pub cursor: V,
+    pub snap_mark: Option<V>,
+    pub file: Option<PathBuf>,
+    pub dlg: Option<FileDlg>,
+    pub dirty: bool,
+    pub text_h: f64,
+    pub hatch_angle: f64,
+    pub hatch_dist: f64,
+    pub dim_text: String,
+    pub show_settings: bool,
+    pub show_about: bool,
+    pub fit_pending: bool,
+    pub new_layer: String,
+    pub sel_layer: usize,
+    pub frame: u64,
+    pub shot: Option<PathBuf>,
+    pub canvas_size: Option<egui::Vec2>,
+    // selection and modify options
+    pub sel: Vec<usize>,
+    pub sel_done: bool,
+    pub win_start: Option<V>,
+    pub win_now: Option<V>,
+    pub stretch_win: Option<(V, V)>,
+    pub boundary: Option<usize>,
+    pub offset_dist: Option<f64>,
+    pub multiple: bool,
+    pub connect: bool,
+    pub keep_orig: bool,
+    // ME10 style menu state
+    pub menu: MenuId,
+    pub dim_orient: Tool,
+    pub axis: u8,
+    pub mirror_axis: u8,
+    pub dim_prefix: String,
+    pub dim_postfix: String,
+    pub text_rot: f64,
+    pub pending_input: Option<Input>,
+    pub views: [Option<View>; 3],
+    pub last_view: Option<View>,
+}
+
+impl App {
+    pub fn new(shot: Option<PathBuf>, open: Option<PathBuf>) -> Self {
+        let mut a = App {
+            doc: Drawing::default(),
+            undo: vec![],
+            redo: vec![],
+            view: View { c: v(148.0, 105.0), s: 3.0 },
+            tool: Tool::None,
+            pts: vec![],
+            picked: None,
+            dim_circ: None,
+            chain: None,
+            pending_text: None,
+            cmd: String::new(),
+            msg: "Befehl wählen oder eintippen (z. B. LINIE, KREIS, BEM)".into(),
+            snap_obj: true,
+            snap_grid: false,
+            show_grid: true,
+            ortho: false,
+            grid_step: 10.0,
+            cursor: v(0.0, 0.0),
+            snap_mark: None,
+            file: None,
+            dlg: None,
+            dirty: false,
+            text_h: 3.5,
+            hatch_angle: 45.0,
+            hatch_dist: 2.0,
+            dim_text: String::new(),
+            show_settings: false,
+            show_about: false,
+            fit_pending: false,
+            new_layer: String::new(),
+            sel_layer: 0,
+            frame: 0,
+            shot,
+            canvas_size: None,
+            sel: vec![],
+            sel_done: false,
+            win_start: None,
+            win_now: None,
+            stretch_win: None,
+            boundary: None,
+            offset_dist: None,
+            multiple: true,
+            connect: true,
+            keep_orig: false,
+            menu: MenuId::Erstell,
+            dim_orient: Tool::DimAl,
+            axis: 0,
+            mirror_axis: 0,
+            dim_prefix: String::new(),
+            dim_postfix: String::new(),
+            text_rot: 0.0,
+            pending_input: None,
+            views: [None, None, None],
+            last_view: None,
+        };
+        if let Some(p) = open {
+            a.load(p);
+        }
+        a
+    }
+
+    // -------------------------------------------------------------- file handling
+
+    pub fn load(&mut self, path: PathBuf) {
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                let is_mi = mi::looks_like_mi(&bytes);
+                let res = if is_mi { mi::read_mi(&bytes) } else { dxf::read_dxf(&bytes) };
+                match res {
+                    Ok(d) => {
+                        let n = d.ents.len();
+                        self.doc = d;
+                        self.undo.clear();
+                        self.redo.clear();
+                        self.cancel();
+                        self.file = if is_mi { None } else { Some(path.clone()) };
+                        self.dirty = is_mi;
+                        self.fit_pending = true;
+                        self.sel_layer = 0;
+                        self.msg = format!("{} gelesen: {} Elemente, {} Layer", path.display(), n, self.doc.layers.len());
+                    }
+                    Err(e) => self.msg = format!("Fehler beim Lesen: {}", e),
+                }
+            }
+            Err(e) => self.msg = format!("Datei nicht lesbar: {}", e),
+        }
+    }
+
+    pub fn save_to(&mut self, mut path: PathBuf) {
+        if path.extension().is_none() {
+            path.set_extension("dxf");
+        }
+        match std::fs::write(&path, dxf::write_dxf(&self.doc)) {
+            Ok(_) => {
+                self.msg = format!("Gespeichert als DXF: {}", path.display());
+                self.file = Some(path);
+                self.dirty = false;
+            }
+            Err(e) => self.msg = format!("Speichern fehlgeschlagen: {}", e),
+        }
+    }
+
+    pub fn open_dialog(&mut self, save: bool) {
+        let dir = self.file.as_ref().and_then(|f| f.parent().map(|p| p.to_path_buf())).or_else(|| std::env::current_dir().ok()).unwrap_or_else(|| PathBuf::from("."));
+        let name = self.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| if save { "zeichnung.dxf".into() } else { String::new() });
+        // standard Windows file dialog
+        let dlg = rfd::FileDialog::new().set_directory(&dir);
+        if save {
+            let picked = dlg.set_title("Speichern unter (DXF)").set_file_name(if name.is_empty() { "zeichnung.dxf".to_string() } else { name }).add_filter("DXF-Zeichnung (*.dxf)", &["dxf"]).save_file();
+            if let Some(p) = picked {
+                self.save_to(p);
+            }
+        } else {
+            let picked = dlg
+                .set_title("Öffnen")
+                .add_filter("Zeichnungen (DXF, ME10 MI)", &["dxf", "DXF", "mi", "MI"])
+                .add_filter("DXF-Zeichnung (*.dxf)", &["dxf"])
+                .add_filter("ME10-Modell (*.mi)", &["mi"])
+                .add_filter("Alle Dateien", &["*"])
+                .pick_file();
+            if let Some(p) = picked {
+                self.load(p);
+            }
+        }
+    }
+
+    pub fn new_doc(&mut self) {
+        self.doc = Drawing::default();
+        self.undo.clear();
+        self.redo.clear();
+        self.file = None;
+        self.dirty = false;
+        self.cancel();
+        self.msg = "Neue Zeichnung".into();
+    }
+
+    // -------------------------------------------------------------- undo
+
+    pub fn push_undo(&mut self) {
+        self.undo.push(self.doc.clone());
+        if self.undo.len() > 100 {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        self.dirty = true;
+    }
+
+    pub fn do_undo(&mut self) {
+        if let Some(d) = self.undo.pop() {
+            self.redo.push(std::mem::replace(&mut self.doc, d));
+            self.cancel();
+            self.msg = "Rückgängig".into();
+        }
+    }
+
+    pub fn do_redo(&mut self) {
+        if let Some(d) = self.redo.pop() {
+            self.undo.push(std::mem::replace(&mut self.doc, d));
+            self.cancel();
+            self.msg = "Wiederholt".into();
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        self.pts.clear();
+        self.picked = None;
+        self.dim_circ = None;
+        self.chain = None;
+        self.pending_text = None;
+        self.sel.clear();
+        self.sel_done = false;
+        self.win_start = None;
+        self.win_now = None;
+        self.stretch_win = None;
+        self.boundary = None;
+        self.offset_dist = None;
+    }
+
+    pub fn set_tool(&mut self, t: Tool) {
+        let keep = std::mem::take(&mut self.sel);
+        self.cancel();
+        self.tool = t;
+        // elements selected before the command was chosen are used right away
+        if t.is_sel_tool() && t != Tool::Stretch && !keep.is_empty() {
+            self.sel = keep;
+            if t == Tool::Erase {
+                self.erase_selection();
+            } else {
+                self.sel_done = true;
+            }
+        } else if t == Tool::None {
+            self.sel = keep;
+        }
+        self.msg = self.prompt();
+    }
+
+    // -------------------------------------------------------------- prompts
+
+    pub fn prompt(&self) -> String {
+        let n = self.pts.len();
+        match self.tool {
+            Tool::None => "Befehl wählen oder eintippen".to_string(),
+            Tool::Line => if n == 0 { "Linie: Startpunkt wählen".into() } else { "Linie: nächsten Punkt wählen (Ende mit rechter Maustaste)".into() },
+            Tool::Rect => if n == 0 { "Rechteck: erste Ecke".into() } else { "Rechteck: gegenüberliegende Ecke".into() },
+            Tool::Poly => if n == 0 { "Polylinie: Startpunkt".into() } else { "Polylinie: nächster Punkt (Enter = fertig, C = schließen)".into() },
+            Tool::Circle => if n == 0 { "Kreis: Mittelpunkt".into() } else { "Kreis: Punkt auf dem Kreis oder Radius eintippen".into() },
+            Tool::Circle2P => if n == 0 { "Kreis: erster Durchmesserpunkt".into() } else { "Kreis: zweiter Durchmesserpunkt".into() },
+            Tool::Circle3P => format!("Kreis: Punkt {} von 3", n + 1),
+            Tool::Arc3 => ["Bogen: Anfangspunkt", "Bogen: Punkt auf dem Bogen", "Bogen: Endpunkt"][n.min(2)].into(),
+            Tool::ArcCSE => ["Bogen: Mittelpunkt", "Bogen: Anfangspunkt", "Bogen: Endpunkt (gegen den Uhrzeigersinn)"][n.min(2)].into(),
+            Tool::Text => if self.pending_text.is_some() { "Text: Text eintippen und Enter drücken".into() } else { "Text: Position wählen".into() },
+            Tool::Hatch => if n < 3 { format!("Schraffur: Umrisspunkt {} wählen", n + 1) } else { "Schraffur: weiterer Punkt oder Enter/rechte Maustaste = fertig".into() },
+            Tool::DimH | Tool::DimV | Tool::DimAl => ["Bemaßung: ersten Punkt wählen", "Bemaßung: zweiten Punkt wählen", "Bemaßung: Lage der Maßlinie wählen"][n.min(2)].into(),
+            Tool::DimChain => if self.chain.is_some() { "Maßkette: nächsten Punkt wählen (Ende mit rechter Maustaste)".into() } else { ["Maßkette: ersten Punkt wählen", "Maßkette: zweiten Punkt wählen", "Maßkette: Lage der Maßlinie wählen"][n.min(2)].into() },
+            Tool::DimRad | Tool::DimDia => if self.dim_circ.is_none() { "Bemaßung: Kreis oder Bogen anklicken".into() } else { "Bemaßung: Lage des Maßtextes wählen".into() },
+            Tool::DimAng => ["Winkel: Scheitelpunkt", "Winkel: Punkt auf dem ersten Schenkel", "Winkel: Punkt auf dem zweiten Schenkel", "Winkel: Lage des Maßbogens"][n.min(3)].into(),
+            _ => self.modify_prompt(),
+        }
+    }
+
+    // -------------------------------------------------------------- building entities
+
+    /// Text of the next dimension: prefix + (own text or measured value) + postfix.
+    pub fn dim_text_opt(&self) -> Option<String> {
+        if self.dim_text.trim().is_empty() && self.dim_prefix.is_empty() && self.dim_postfix.is_empty() {
+            return None;
+        }
+        let base = if self.dim_text.trim().is_empty() { "<>".to_string() } else { self.dim_text.clone() };
+        Some(format!("{}{}{}", self.dim_prefix, base, self.dim_postfix))
+    }
+
+    pub fn build(&self, tool: Tool, pts: &[V]) -> Option<Vec<Kind>> {
+        let n = pts.len();
+        let st = self.doc.style.clone();
+        let text = self.dim_text_opt();
+        let dim =|kind: DimKind| Some(vec![Kind::Dim(Dim { kind, text: text.clone(), style: st.clone() })]);
+        match tool {
+            Tool::Line if n >= 2 => Some(vec![Kind::Line { a: pts[0], b: pts[1] }]),
+            Tool::LineH if n >= 2 => Some(vec![Kind::Line { a: pts[0], b: v(pts[1].x, pts[0].y) }]),
+            Tool::LineV if n >= 2 => Some(vec![Kind::Line { a: pts[0], b: v(pts[0].x, pts[1].y) }]),
+            Tool::Rect if n >= 2 => {
+                let (a, b) = (pts[0], pts[1]);
+                if (a.x - b.x).abs() < 1e-9 || (a.y - b.y).abs() < 1e-9 {
+                    return None;
+                }
+                Some(vec![Kind::Poly { pts: vec![a, v(b.x, a.y), b, v(a.x, b.y)], closed: true }])
+            }
+            Tool::Circle if n >= 2 => {
+                let r = pts[0].dist(pts[1]);
+                if r < 1e-9 { None } else { Some(vec![Kind::Circle { c: pts[0], r }]) }
+            }
+            Tool::Circle2P if n >= 2 => {
+                let r = pts[0].dist(pts[1]) / 2.0;
+                if r < 1e-9 { None } else { Some(vec![Kind::Circle { c: pts[0].mid(pts[1]), r }]) }
+            }
+            Tool::Circle3P if n >= 3 => circle_3p(pts[0], pts[1], pts[2]).map(|(c, r)| vec![Kind::Circle { c, r }]),
+            Tool::Arc3 if n >= 3 => circle_3p(pts[0], pts[1], pts[2]).map(|(c, r)| {
+                let (s, m, e) = ((pts[0] - c).ang(), (pts[1] - c).ang(), (pts[2] - c).ang());
+                if in_sweep(m, s, e) { vec![Kind::Arc { c, r, a0: s, a1: e }] } else { vec![Kind::Arc { c, r, a0: e, a1: s }] }
+            }),
+            Tool::ArcCSE if n >= 3 => {
+                let r = pts[0].dist(pts[1]);
+                if r < 1e-9 { None } else { Some(vec![Kind::Arc { c: pts[0], r, a0: (pts[1] - pts[0]).ang(), a1: (pts[2] - pts[0]).ang() }]) }
+            }
+            Tool::DimH | Tool::DimV | Tool::DimAl if n >= 3 => {
+                if pts[0].dist(pts[1]) < 1e-9 {
+                    return None;
+                }
+                let angle = match tool {
+                    Tool::DimH => 0.0,
+                    Tool::DimV => PI / 2.0,
+                    _ => (pts[1] - pts[0]).ang(),
+                };
+                dim(DimKind::Linear { p1: pts[0], p2: pts[1], q: pts[2], angle })
+            }
+            Tool::DimRad | Tool::DimDia if n >= 1 => {
+                let (c, r) = self.dim_circ?;
+                if tool == Tool::DimRad { dim(DimKind::Radius { c, r, q: pts[0] }) } else { dim(DimKind::Diameter { c, r, q: pts[0] }) }
+            }
+            Tool::DimAng if n >= 4 => {
+                if pts[0].dist(pts[1]) < 1e-9 || pts[0].dist(pts[2]) < 1e-9 || pts[0].dist(pts[3]) < 1e-9 {
+                    return None;
+                }
+                dim(DimKind::Angle { vtx: pts[0], p1: pts[1], p2: pts[2], q: pts[3] })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn add_kinds(&mut self, kinds: Vec<Kind>) {
+        self.push_undo();
+        for k in kinds {
+            let layer = if matches!(k, Kind::Dim(_)) { self.doc.layer_index("Bemassung") } else { self.doc.cur_layer };
+            self.doc.ents.push(Ent { layer, color: None, kind: k });
+        }
+    }
+
+    // -------------------------------------------------------------- input handling
+
+    pub fn pick(&self, p: V, tol: f64) -> Option<usize> {
+        let mut best: Option<(usize, f64)> = None;
+        for (i, e) in self.doc.ents.iter().enumerate() {
+            if !self.doc.layers[e.layer.min(self.doc.layers.len() - 1)].visible {
+                continue;
+            }
+            let d = e.dist_to(p);
+            if d <= tol && best.map_or(true, |b| d < b.1) {
+                best = Some((i, d));
+            }
+        }
+        best.map(|b| b.0)
+    }
+
+    pub fn on_click(&mut self, p: V) {
+        let tol = 8.0 / self.view.s;
+        if self.modify_click(p) {
+            self.msg = self.prompt();
+            return;
+        }
+        if matches!(self.tool, Tool::DimRad | Tool::DimDia) && self.dim_circ.is_none() {
+            if let Some(i) = self.pick(p, tol) {
+                match &self.doc.ents[i].kind {
+                    Kind::Circle { c, r } | Kind::Arc { c, r, .. } => self.dim_circ = Some((*c, *r)),
+                    _ => self.msg = "Das ist kein Kreis oder Bogen".into(),
+                }
+            } else {
+                self.msg = "Nichts gefunden – bitte ein Element anklicken".into();
+                return;
+            }
+            self.msg = self.prompt();
+            return;
+        }
+        self.on_point(p);
+        self.msg = self.prompt();
+    }
+
+    pub fn on_point(&mut self, p: V) {
+        match self.tool {
+            Tool::None => {}
+            Tool::Line => {
+                self.pts.push(p);
+                if self.pts.len() >= 2 {
+                    let seg = self.pts[self.pts.len() - 2..].to_vec();
+                    if let Some(k) = self.build(Tool::Line, &seg) {
+                        self.add_kinds(k);
+                    }
+                    self.pts = vec![p];
+                }
+            }
+            Tool::Poly | Tool::Hatch => self.pts.push(p),
+            Tool::Text => {
+                self.pending_text = Some(p);
+            }
+            Tool::DimChain => {
+                if let Some((angle, q)) = self.chain {
+                    let last = self.pts[self.pts.len() - 1];
+                    let st = self.doc.style.clone();
+                    let k = Kind::Dim(Dim { kind: DimKind::Linear { p1: last, p2: p, q, angle }, text: self.dim_text_opt(), style: st });
+                    self.add_kinds(vec![k]);
+                    self.pts = vec![p];
+                } else {
+                    self.pts.push(p);
+                    if self.pts.len() == 3 {
+                        let d = self.pts[1] - self.pts[0];
+                        let angle = if d.x.abs() >= d.y.abs() { 0.0 } else { PI / 2.0 };
+                        let q = self.pts[2];
+                        let st = self.doc.style.clone();
+                        let k = Kind::Dim(Dim { kind: DimKind::Linear { p1: self.pts[0], p2: self.pts[1], q, angle }, text: self.dim_text_opt(), style: st });
+                        let second = self.pts[1];
+                        self.add_kinds(vec![k]);
+                        self.chain = Some((angle, q));
+                        self.pts = vec![second];
+                    }
+                }
+            }
+            Tool::Move | Tool::Copy | Tool::Rotate | Tool::Mirror | Tool::Scale | Tool::Stretch | Tool::Offset | Tool::Trim | Tool::Extend | Tool::Erase | Tool::LineNorm | Tool::HatchAuto => {}
+            Tool::ZoomWin => {
+                self.pts.push(p);
+                if self.pts.len() == 2 {
+                    let (a, b) = (self.pts[0], self.pts[1]);
+                    self.last_view = Some(self.view);
+                    let sz = v((a.x - b.x).abs().max(1e-6), (a.y - b.y).abs().max(1e-6));
+                    let avail = self.canvas_size.unwrap_or(vec2(900.0, 600.0));
+                    self.view.c = a.mid(b);
+                    self.view.s = (avail.x as f64 / sz.x).min(avail.y as f64 / sz.y) * 0.95;
+                    self.cancel();
+                    self.tool = Tool::None;
+                }
+            }
+            t => {
+                self.pts.push(p);
+                let need = match t {
+                    Tool::Rect | Tool::Circle | Tool::Circle2P | Tool::LineH | Tool::LineV => 2,
+                    Tool::Circle3P | Tool::Arc3 | Tool::ArcCSE | Tool::DimH | Tool::DimV | Tool::DimAl => 3,
+                    Tool::DimAng => 4,
+                    Tool::DimRad | Tool::DimDia => 1,
+                    _ => 99,
+                };
+                if self.pts.len() >= need {
+                    let pts = self.pts.clone();
+                    if let Some(k) = self.build(t, &pts) {
+                        self.add_kinds(k);
+                    }
+                    self.pts.clear();
+                    if matches!(t, Tool::DimRad | Tool::DimDia) {
+                        self.dim_circ = None;
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn finish(&mut self) {
+        if self.modify_finish() {
+            self.msg = self.prompt();
+            return;
+        }
+        match self.tool {
+            Tool::Poly if self.pts.len() >= 2 => {
+                let k = Kind::Poly { pts: self.pts.clone(), closed: false };
+                self.add_kinds(vec![k]);
+            }
+            Tool::Hatch if self.pts.len() >= 3 => {
+                let k = Kind::Hatch { pts: self.pts.clone(), angle: self.hatch_angle.to_radians(), dist: self.hatch_dist };
+                self.add_kinds(vec![k]);
+            }
+            _ => {}
+        }
+        self.cancel();
+        self.msg = self.prompt();
+    }
+
+    pub fn close_poly(&mut self) {
+        if self.tool == Tool::Poly && self.pts.len() >= 3 {
+            let k = Kind::Poly { pts: self.pts.clone(), closed: true };
+            self.add_kinds(vec![k]);
+            self.cancel();
+        }
+    }
+
+    pub fn parse_point(&self, s: &str) -> Option<V> {
+        let s = s.trim();
+        let last = self.pts.last().copied().unwrap_or(v(0.0, 0.0));
+        if let Some(rest) = s.strip_prefix('@') {
+            if let Some((a, b)) = rest.split_once(',') {
+                return Some(last + v(a.trim().parse().ok()?, b.trim().parse().ok()?));
+            }
+            if let Some((d, a)) = rest.split_once('<') {
+                let d: f64 = d.trim().parse().ok()?;
+                let a: f64 = a.trim().parse().ok()?;
+                return Some(last + V::from_angle(a.to_radians()) * d);
+            }
+            return None;
+        }
+        if let Some((d, a)) = s.split_once('<') {
+            let d: f64 = d.trim().parse().ok()?;
+            let a: f64 = a.trim().parse().ok()?;
+            return Some(last + V::from_angle(a.to_radians()) * d);
+        }
+        if let Some((a, b)) = s.split_once(';').or_else(|| s.split_once(',')) {
+            return Some(v(a.trim().parse().ok()?, b.trim().parse().ok()?));
+        }
+        None
+    }
+
+    pub fn exec_cmd(&mut self, input: &str) {
+        let s = input.trim().to_string();
+        if let Some(kind) = self.pending_input.take() {
+            let num = s.replace(',', ".").parse::<f64>().ok();
+            match kind {
+                Input::Prefix => self.dim_prefix = input.to_string(),
+                Input::Postfix => self.dim_postfix = input.to_string(),
+                Input::DimText => self.dim_text = input.to_string(),
+                Input::TextSize => match num.filter(|x| *x > 0.0) {
+                    Some(x) => self.text_h = x,
+                    None => self.msg = "Bitte eine Zahl größer 0 eintippen".into(),
+                },
+                Input::TextAngle => match num {
+                    Some(x) => self.text_rot = x,
+                    None => self.msg = "Bitte einen Winkel in Grad eintippen".into(),
+                },
+                Input::HatchAngle => match num {
+                    Some(x) => self.hatch_angle = x,
+                    None => self.msg = "Bitte einen Winkel in Grad eintippen".into(),
+                },
+                Input::HatchDist => match num.filter(|x| *x > 0.0) {
+                    Some(x) => self.hatch_dist = x,
+                    None => self.msg = "Bitte eine Zahl größer 0 eintippen".into(),
+                },
+            }
+            if num.is_some() || matches!(kind, Input::Prefix | Input::Postfix | Input::DimText) {
+                self.msg = format!("{:?} gesetzt: {}", kind, s);
+            }
+            return;
+        }
+        if let Some(p) = self.pending_text {
+            if !s.is_empty() {
+                let k = Kind::Text { p, h: self.text_h, rot: self.text_rot.to_radians(), s: s.replace("\\n", "\n") };
+                self.add_kinds(vec![k]);
+            }
+            self.pending_text = None;
+            self.msg = self.prompt();
+            return;
+        }
+        if s.is_empty() {
+            self.finish();
+            return;
+        }
+        let up = s.to_uppercase();
+        let tool = match up.as_str() {
+            "L" | "LINIE" | "LINE" => Some(Tool::Line),
+            "R" | "REC" | "RECHTECK" => Some(Tool::Rect),
+            "PL" | "POLY" | "POLYLINIE" => Some(Tool::Poly),
+            "K" | "KREIS" | "CIRCLE" => Some(Tool::Circle),
+            "K2" | "KREIS2" => Some(Tool::Circle2P),
+            "K3" | "KREIS3" => Some(Tool::Circle3P),
+            "B" | "BOGEN" | "ARC" | "A" => Some(Tool::Arc3),
+            "BMAE" | "BOGEN2" => Some(Tool::ArcCSE),
+            "T" | "TEXT" => Some(Tool::Text),
+            "SCHRAFF" | "SCHRAFFUR" | "HATCH" | "H" => Some(Tool::Hatch),
+            "BEM" | "BEMH" | "DIMH" => Some(Tool::DimH),
+            "BEMV" | "DIMV" => Some(Tool::DimV),
+            "BEMP" | "BEMPAR" | "DIMAL" => Some(Tool::DimAl),
+            "KETTE" | "BEMK" => Some(Tool::DimChain),
+            "BEMR" | "RADIUS" => Some(Tool::DimRad),
+            "BEMD" | "DURCHMESSER" => Some(Tool::DimDia),
+            "BEMW" | "WINKEL" => Some(Tool::DimAng),
+            "DEL" | "LOESCHEN" | "LÖSCHEN" | "E" | "ERASE" => Some(Tool::Erase),
+            "M" | "MOVE" | "VERSCHIEBEN" => Some(Tool::Move),
+            "CP" | "COPY" | "KOPIEREN" => Some(Tool::Copy),
+            "RO" | "DREHEN" | "ROTATE" => Some(Tool::Rotate),
+            "MI" | "SPIEGELN" | "MIRROR" => Some(Tool::Mirror),
+            "SK" | "SKALIEREN" | "SCALE" => Some(Tool::Scale),
+            "ST" | "STRECKEN" | "STRETCH" => Some(Tool::Stretch),
+            "PA" | "PARALLEL" | "OFFSET" => Some(Tool::Offset),
+            "STUTZEN" | "TRIM" => Some(Tool::Trim),
+            "VERLAENGERN" | "VERLÄNGERN" | "EXTEND" => Some(Tool::Extend),
+            _ => None,
+        };
+        if let Some(t) = tool {
+            self.set_tool(t);
+            return;
+        }
+        match up.as_str() {
+            "C" => self.close_poly(),
+            "U" | "UNDO" | "ZURUECK" => self.do_undo(),
+            "REDO" => self.do_redo(),
+            "Z" | "ZOOM" | "EINPASSEN" | "ALLES" => self.zoom_fit(),
+            "RASTER" | "GRID" => self.show_grid = !self.show_grid,
+            "FANG" | "SNAP" => self.snap_obj = !self.snap_obj,
+            "ORTHO" => self.ortho = !self.ortho,
+            "NEU" | "NEW" => self.new_doc(),
+            "OEFFNEN" | "OPEN" => self.open_dialog(false),
+            "SPEICHERN" | "SAVE" => match self.file.clone() {
+                Some(f) => self.save_to(f),
+                None => self.open_dialog(true),
+            },
+            _ => {
+                if let Some(p) = self.parse_point(&s) {
+                    self.on_click(p);
+                } else if let Ok(x) = s.replace(',', ".").parse::<f64>() {
+                    self.on_number(x);
+                } else if up.starts_with("LAYER ") {
+                    let name = s[6..].trim().to_string();
+                    self.doc.cur_layer = self.doc.layer_index(&name);
+                    self.msg = format!("Aktueller Layer: {}", name);
+                } else {
+                    self.msg = format!("Unbekannter Befehl: {}", s);
+                }
+            }
+        }
+    }
+
+    pub fn on_number(&mut self, x: f64) {
+        if self.modify_number(x) {
+            self.msg = self.prompt();
+            return;
+        }
+        match (self.tool, self.pts.len()) {
+            (Tool::Circle, 1) if x > 0.0 => {
+                let c = self.pts[0];
+                self.add_kinds(vec![Kind::Circle { c, r: x }]);
+                self.pts.clear();
+            }
+            (Tool::Line, 1) | (Tool::Poly, 1..) => {
+                let last = *self.pts.last().unwrap();
+                let dir = (self.cursor - last).norm();
+                self.on_click(last + dir * x);
+            }
+            _ => self.msg = format!("Zahl {} wird jetzt nicht gebraucht", x),
+        }
+        self.msg = self.prompt();
+    }
+
+    // -------------------------------------------------------------- view helpers
+
+    pub fn zoom_fit(&mut self) {
+        let ext = self.doc.extents().unwrap_or((v(0.0, 0.0), v(297.0, 210.0)));
+        let sz = v((ext.1.x - ext.0.x).max(1.0), (ext.1.y - ext.0.y).max(1.0));
+        self.view.c = ext.0.mid(ext.1);
+        let avail = self.canvas_size.unwrap_or(vec2(900.0, 600.0));
+        self.view.s = (avail.x as f64 / sz.x).min(avail.y as f64 / sz.y) * 0.92;
+        if !self.view.s.is_finite() || self.view.s <= 0.0 {
+            self.view.s = 3.0;
+        }
+    }
+
+    pub fn zoom_by(&mut self, k: f64) {
+        self.view.s = (self.view.s * k).clamp(1e-4, 1e5);
+    }
+}

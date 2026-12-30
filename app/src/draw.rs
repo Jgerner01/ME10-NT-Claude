@@ -1,0 +1,393 @@
+use crate::app::*;
+use crate::geom::*;
+use crate::model::*;
+use eframe::egui::{self, pos2, vec2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke};
+use std::f64::consts::PI;
+
+impl App {
+    fn dash_world(&self, pts: &[V], closed: bool, pat: &[f64]) -> Vec<[V; 2]> {
+        let mut out = vec![];
+        let n = pts.len();
+        let total_segs = if closed { n } else { n.saturating_sub(1) };
+        let mut idx = 0usize;
+        let mut remain = pat[0];
+        let mut on = true;
+        for i in 0..total_segs {
+            let a = pts[i];
+            let b = pts[(i + 1) % n];
+            let len = a.dist(b);
+            if len < 1e-12 {
+                continue;
+            }
+            let dir = (b - a) * (1.0 / len);
+            let mut pos = 0.0;
+            while pos < len {
+                let step = remain.min(len - pos);
+                if on {
+                    out.push([a + dir * pos, a + dir * (pos + step)]);
+                }
+                pos += step;
+                remain -= step;
+                if remain <= 1e-12 {
+                    idx = (idx + 1) % pat.len();
+                    on = idx % 2 == 0;
+                    remain = pat[idx];
+                }
+                if out.len() > 30000 {
+                    return out;
+                }
+            }
+        }
+        out
+    }
+
+    pub fn draw_path(&self, painter: &egui::Painter, rect: Rect, pts: &[V], closed: bool, lt: LType, color: Color32, width: f32) {
+        if pts.len() < 2 {
+            return;
+        }
+        let pat = lt.pattern();
+        let solid = pat.is_empty() || pat.iter().cloned().fold(f64::MAX, f64::min) * self.view.s < 1.2;
+        let stroke = Stroke::new(width, color);
+        if solid {
+            let mut sp: Vec<Pos2> = pts.iter().map(|p| self.view.w2s(rect, *p)).collect();
+            if closed {
+                sp.push(sp[0]);
+            }
+            painter.add(Shape::line(sp, stroke));
+        } else {
+            for s in self.dash_world(pts, closed, pat) {
+                painter.line_segment([self.view.w2s(rect, s[0]), self.view.w2s(rect, s[1])], stroke);
+            }
+        }
+    }
+
+    fn arc_path(&self, c: V, r: f64, a0: f64, a1: f64) -> Vec<V> {
+        let sweep = {
+            let s = norm_ang(a1 - a0);
+            if s < 1e-12 { 2.0 * PI } else { s }
+        };
+        let px = (r * self.view.s).max(1.0);
+        let n = ((px.sqrt() * sweep * 1.6) as usize).clamp(8, 400);
+        arc_points(c, r, a0, a1, n)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text(&self, painter: &egui::Painter, rect: Rect, p: V, h: f64, rot: f64, s: &str, align: Align, color: Color32) {
+        let px = (h * self.view.s / 0.72) as f32;
+        if !(3.5..=700.0).contains(&px) {
+            if px < 3.5 {
+                let a = self.view.w2s(rect, p);
+                let b = self.view.w2s(rect, p + V::from_angle(rot) * (h * 0.6 * s.chars().count() as f64));
+                painter.line_segment([a, b], Stroke::new(1.0, color.gamma_multiply(0.6)));
+            }
+            return;
+        }
+        for (i, line) in s.split('\n').enumerate() {
+            let pl = p - V::from_angle(rot + PI / 2.0) * (1.5 * h * i as f64);
+            let galley = painter.layout_no_wrap(line.to_string(), FontId::proportional(px), color);
+            let size = galley.size();
+            let ax = match align {
+                Align::Left => 0.0,
+                Align::Center => size.x / 2.0,
+                Align::Right => size.x,
+            };
+            let ay = size.y * 0.80;
+            let ang = -rot as f32;
+            let (sn, cs) = ang.sin_cos();
+            let off = vec2(ax * cs - ay * sn, ax * sn + ay * cs);
+            let sp = self.view.w2s(rect, pl) - off;
+            painter.add(egui::epaint::TextShape::new(sp, galley, color).with_angle(ang));
+        }
+    }
+
+    pub fn draw_ent(&self, painter: &egui::Painter, rect: Rect, e: &Ent, color: Color32, lt: LType, width: f32) {
+        match &e.kind {
+            Kind::Line { a, b } => self.draw_path(painter, rect, &[*a, *b], false, lt, color, width),
+            Kind::Circle { c, r } => {
+                let pts = self.arc_path(*c, *r, 0.0, 0.0);
+                self.draw_path(painter, rect, &pts[..pts.len() - 1], true, lt, color, width);
+            }
+            Kind::Arc { c, r, a0, a1 } => {
+                let pts = self.arc_path(*c, *r, *a0, *a1);
+                self.draw_path(painter, rect, &pts, false, lt, color, width);
+            }
+            Kind::Poly { pts, closed } => self.draw_path(painter, rect, pts, *closed, lt, color, width),
+            Kind::Text { p, h, rot, s } => self.draw_text(painter, rect, *p, *h, *rot, s, Align::Left, color),
+            Kind::Hatch { pts, angle, dist } => {
+                for (a, b) in hatch_lines(pts, *angle, *dist) {
+                    painter.line_segment([self.view.w2s(rect, a), self.view.w2s(rect, b)], Stroke::new(width.min(1.0), color));
+                }
+                self.draw_path(painter, rect, pts, true, LType::Solid, color.gamma_multiply(0.6), width.min(1.0));
+            }
+            Kind::Dim(d) => {
+                let g = d.geometry();
+                for (a, b) in &g.lines {
+                    self.draw_path(painter, rect, &[*a, *b], false, LType::Solid, color, width);
+                }
+                for (c, r, a0, a1) in &g.arcs {
+                    let pts = self.arc_path(*c, *r, *a0, *a1);
+                    self.draw_path(painter, rect, &pts, false, LType::Solid, color, width);
+                }
+                for t in &g.arrows {
+                    let sp: Vec<Pos2> = t.iter().map(|p| self.view.w2s(rect, *p)).collect();
+                    if g.filled {
+                        painter.add(Shape::convex_polygon(sp, color, Stroke::new(0.5, color)));
+                    } else {
+                        painter.add(Shape::closed_line(sp, Stroke::new(width, color)));
+                    }
+                }
+                for t in &g.texts {
+                    self.draw_text(painter, rect, t.p, t.h, t.rot, &t.s, t.align, color);
+                }
+            }
+        }
+    }
+
+    fn ent_color(&self, e: &Ent) -> (Color32, LType) {
+        let l = &self.doc.layers[e.layer.min(self.doc.layers.len() - 1)];
+        (aci(e.color.unwrap_or(l.color)), l.ltype)
+    }
+
+    fn compute_cursor(&mut self, raw: V) {
+        let tol = 10.0 / self.view.s;
+        let mut p = raw;
+        self.snap_mark = None;
+        if self.snap_obj {
+            let mut best: Option<(V, f64)> = None;
+            for e in &self.doc.ents {
+                if !self.doc.layers[e.layer.min(self.doc.layers.len() - 1)].visible {
+                    continue;
+                }
+                for sp in e.snap_points() {
+                    let d = sp.dist(raw);
+                    if d <= tol && best.map_or(true, |b| d < b.1) {
+                        best = Some((sp, d));
+                    }
+                }
+            }
+            if let Some((sp, _)) = best {
+                p = sp;
+                self.snap_mark = Some(sp);
+            }
+        }
+        if self.snap_mark.is_none() {
+            if self.snap_grid {
+                let g = self.grid_step;
+                p = v((p.x / g).round() * g, (p.y / g).round() * g);
+            }
+            if self.ortho {
+                if let Some(l) = self.pts.last() {
+                    let d = p - *l;
+                    p = if d.x.abs() >= d.y.abs() { v(p.x, l.y) } else { v(l.x, p.y) };
+                }
+            }
+        }
+        self.cursor = p;
+    }
+
+    fn draw_grid(&self, painter: &egui::Painter, rect: Rect) {
+        let mut step = self.grid_step.max(1e-6);
+        while step * self.view.s < 9.0 {
+            step *= 5.0;
+        }
+        let tl = self.view.s2w(rect, rect.left_top());
+        let br = self.view.s2w(rect, rect.right_bottom());
+        let nx = ((br.x - tl.x) / step) as i64 + 2;
+        let ny = ((tl.y - br.y) / step) as i64 + 2;
+        if nx * ny < 40000 {
+            let x0 = (tl.x / step).floor() * step;
+            let y0 = (br.y / step).floor() * step;
+            let col = Color32::from_gray(70);
+            for i in 0..=nx {
+                for j in 0..=ny {
+                    let p = self.view.w2s(rect, v(x0 + i as f64 * step, y0 + j as f64 * step));
+                    painter.rect_filled(Rect::from_center_size(p, vec2(1.5, 1.5)), 0.0, col);
+                }
+            }
+        }
+        let o = self.view.w2s(rect, v(0.0, 0.0));
+        painter.line_segment([pos2(o.x - 12.0, o.y), pos2(o.x + 12.0, o.y)], Stroke::new(1.0, Color32::from_rgb(120, 60, 60)));
+        painter.line_segment([pos2(o.x, o.y - 12.0), pos2(o.x, o.y + 12.0)], Stroke::new(1.0, Color32::from_rgb(60, 120, 60)));
+    }
+
+    fn draw_preview(&self, painter: &egui::Painter, rect: Rect) {
+        let prev_col = Color32::from_rgb(255, 255, 120);
+        let tool = self.tool;
+        let mut pp = self.pts.clone();
+        let tmp = |k: Kind| Ent { layer: 0, color: None, kind: k };
+        let solid = LType::Solid;
+        if matches!(tool, Tool::Poly | Tool::Hatch) && !pp.is_empty() {
+            let mut path = pp.clone();
+            path.push(self.cursor);
+            self.draw_path(painter, rect, &path, tool == Tool::Hatch, solid, prev_col, 1.0);
+        } else if tool.is_sel_tool() || matches!(tool, Tool::Scale) {
+            if let Some(op) = self.preview_op() {
+                let ch = self.changes(&op);
+                for (_, e) in &ch.replace {
+                    self.draw_ent(painter, rect, e, prev_col, solid, 1.0);
+                }
+                for e in &ch.add {
+                    self.draw_ent(painter, rect, e, prev_col, solid, 1.0);
+                }
+                if let Some(a) = self.pts.first() {
+                    painter.line_segment([self.view.w2s(rect, *a), self.view.w2s(rect, self.cursor)], Stroke::new(1.0, Color32::from_gray(110)));
+                }
+            }
+        } else if tool == Tool::DimChain {
+            if let Some((angle, q)) = self.chain {
+                if let Some(last) = self.pts.last() {
+                    let k = Kind::Dim(Dim { kind: DimKind::Linear { p1: *last, p2: self.cursor, q, angle }, text: None, style: self.doc.style.clone() });
+                    self.draw_ent(painter, rect, &tmp(k), prev_col, solid, 1.0);
+                }
+            } else if !pp.is_empty() {
+                pp.push(self.cursor);
+                if pp.len() == 2 {
+                    self.draw_path(painter, rect, &pp, false, solid, prev_col, 1.0);
+                } else if pp.len() >= 3 {
+                    let d = pp[1] - pp[0];
+                    let angle = if d.x.abs() >= d.y.abs() { 0.0 } else { PI / 2.0 };
+                    let k = Kind::Dim(Dim { kind: DimKind::Linear { p1: pp[0], p2: pp[1], q: pp[2], angle }, text: None, style: self.doc.style.clone() });
+                    self.draw_ent(painter, rect, &tmp(k), prev_col, solid, 1.0);
+                }
+            }
+        } else if !pp.is_empty() || (matches!(tool, Tool::DimRad | Tool::DimDia) && self.dim_circ.is_some()) {
+            pp.push(self.cursor);
+            if let Some(ks) = self.build(tool, &pp) {
+                for k in ks {
+                    self.draw_ent(painter, rect, &tmp(k), prev_col, solid, 1.0);
+                }
+            } else if pp.len() >= 2 {
+                let seg = [pp[0], pp[1]];
+                self.draw_path(painter, rect, &seg, false, solid, Color32::from_gray(140), 1.0);
+            }
+        }
+    }
+
+    pub fn canvas(&mut self, ui: &mut egui::Ui) {
+        let avail = ui.available_size();
+        self.canvas_size = Some(avail);
+        let (resp, painter) = ui.allocate_painter(avail, Sense::click_and_drag());
+        let rect = resp.rect;
+        if self.fit_pending && rect.width() > 50.0 {
+            self.fit_pending = false;
+            self.zoom_fit();
+        }
+        painter.rect_filled(rect, 0.0, Color32::BLACK);
+        let painter = painter.with_clip_rect(rect);
+
+        if resp.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0 {
+                if let Some(h) = resp.hover_pos() {
+                    let before = self.view.s2w(rect, h);
+                    self.zoom_by((scroll as f64 * 0.002).exp());
+                    let after = self.view.s2w(rect, h);
+                    self.view.c = self.view.c + (before - after);
+                }
+            }
+        }
+        if resp.dragged_by(egui::PointerButton::Middle) {
+            let d = resp.drag_delta();
+            self.view.c = self.view.c - v(d.x as f64 / self.view.s, -(d.y as f64) / self.view.s);
+        }
+        if let Some(h) = resp.hover_pos() {
+            let raw = self.view.s2w(rect, h);
+            self.compute_cursor(raw);
+        }
+
+        if self.show_grid {
+            self.draw_grid(&painter, rect);
+        }
+
+        let selecting = self.tool == Tool::None || (self.tool.is_sel_tool() && !self.sel_done);
+        let hover_pick = if (self.tool.needs_pick() && self.picked.is_none() && self.dim_circ.is_none()) || (selecting && self.win_start.is_none()) {
+            resp.hover_pos().and_then(|h| self.pick(self.view.s2w(rect, h), 8.0 / self.view.s))
+        } else {
+            None
+        };
+        for (i, e) in self.doc.ents.iter().enumerate() {
+            if !self.doc.layers[e.layer.min(self.doc.layers.len() - 1)].visible {
+                continue;
+            }
+            let (mut col, lt) = self.ent_color(e);
+            let mut w = 1.0;
+            if Some(i) == self.picked || Some(i) == hover_pick || Some(i) == self.boundary || self.sel.contains(&i) {
+                col = Color32::from_rgb(255, 160, 40);
+                w = 2.0;
+            }
+            self.draw_ent(&painter, rect, e, col, lt, w);
+        }
+
+        if self.tool != Tool::None && resp.hovered() {
+            self.draw_preview(&painter, rect);
+        }
+
+        if resp.hover_pos().is_some() {
+            let cs = self.view.w2s(rect, self.cursor);
+            if let Some(m) = self.snap_mark {
+                let sp = self.view.w2s(rect, m);
+                painter.rect_stroke(Rect::from_center_size(sp, vec2(10.0, 10.0)), 0.0, Stroke::new(1.5, Color32::from_rgb(255, 200, 0)), egui::StrokeKind::Middle);
+            }
+            let col = Color32::from_gray(150);
+            painter.line_segment([pos2(cs.x - 8.0, cs.y), pos2(cs.x + 8.0, cs.y)], Stroke::new(1.0, col));
+            painter.line_segment([pos2(cs.x, cs.y - 8.0), pos2(cs.x, cs.y + 8.0)], Stroke::new(1.0, col));
+        }
+
+        // window selection (drag with the left button while choosing elements)
+        if selecting {
+            if resp.drag_started_by(egui::PointerButton::Primary) {
+                if let Some(h) = resp.interact_pointer_pos() {
+                    self.win_start = Some(self.view.s2w(rect, h));
+                }
+            }
+            if let Some(a) = self.win_start {
+                if let Some(h) = resp.hover_pos().or(resp.interact_pointer_pos()) {
+                    let b = self.view.s2w(rect, h);
+                    self.win_now = Some(b);
+                    let (sa, sb) = (self.view.w2s(rect, a), self.view.w2s(rect, b));
+                    let r = Rect::from_two_pos(sa, sb);
+                    let crossing = sb.x < sa.x || self.tool == Tool::Stretch;
+                    let col = if crossing { Color32::from_rgb(60, 220, 60) } else { Color32::from_rgb(90, 140, 255) };
+                    painter.rect_filled(r, 0.0, col.gamma_multiply(0.12));
+                    painter.rect_stroke(r, 0.0, Stroke::new(1.0, col), egui::StrokeKind::Middle);
+                }
+                if resp.drag_stopped_by(egui::PointerButton::Primary) {
+                    let a = a;
+                    let b = self.win_now.unwrap_or(a);
+                    self.win_start = None;
+                    self.win_now = None;
+                    let px = self.view.w2s(rect, a).distance(self.view.w2s(rect, b));
+                    if px > 4.0 {
+                        self.select_window(a, b);
+                    }
+                }
+            }
+        } else {
+            self.win_start = None;
+        }
+
+        if resp.clicked_by(egui::PointerButton::Primary) {
+            if let Some(h) = resp.interact_pointer_pos() {
+                let raw = self.view.s2w(rect, h);
+                self.compute_cursor(raw);
+                let p = self.cursor;
+                self.on_click(p);
+            }
+        }
+        if resp.clicked_by(egui::PointerButton::Secondary) {
+            if matches!(self.tool, Tool::Poly | Tool::Hatch) && !self.pts.is_empty() {
+                self.finish();
+            } else if (self.tool.is_sel_tool() || matches!(self.tool, Tool::Offset | Tool::Trim | Tool::Extend))
+                && (!self.sel.is_empty() || self.sel_done || !self.pts.is_empty() || self.picked.is_some() || self.boundary.is_some())
+            {
+                self.finish();
+            } else if !self.pts.is_empty() || self.picked.is_some() || self.dim_circ.is_some() || self.chain.is_some() {
+                self.cancel();
+                self.msg = self.prompt();
+            } else {
+                self.tool = Tool::None;
+                self.msg = self.prompt();
+            }
+        }
+    }
+}
