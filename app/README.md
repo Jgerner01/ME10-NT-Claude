@@ -30,3 +30,18 @@ Bildschirmfoto für Prüfungen: `cargo run -- --screenshot shots/now.png`.
 | `src/dxf.rs`, `src/mi.rs` | Dateiformate |
 | `MECHANICS.md`, `mechanics.json` | Regeln und Werte aus dem Original |
 | `beispiele/` | Beispielzeichnung |
+
+## Versionen und Update
+
+Das Programm sucht beim Start in den GitHub-Releases nach einer neueren Version (auch über *Hilfe → Nach Updates suchen*).
+Geladen wird erst auf Knopfdruck, geprüft über SHA-256; die alte EXE bleibt in `_vorherige_Version`.
+
+Neue Version veröffentlichen:
+
+1. `version` in `Cargo.toml` erhöhen.
+2. `pwsh -File tools\Release-Paket.ps1`
+3. GitHub-Release mit Tag `v<Version>` anlegen und beide Dateien aus `dist` anhängen.
+
+## Starter
+
+`starter/` ist ein kleines Programm zum Weitergeben: Es lädt die neueste Version aus dem Release, prüft sie, installiert sie nach `%LOCALAPPDATA%\Programs\ME10-NT` und legt eine Desktop-Verknüpfung an.

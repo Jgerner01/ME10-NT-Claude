@@ -7,6 +7,8 @@ mod draw;
 mod ui;
 mod modify;
 mod menu;
+mod update;
+mod version;
 
 use eframe::egui;
 use std::path::PathBuf;

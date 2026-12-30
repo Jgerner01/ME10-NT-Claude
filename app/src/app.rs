@@ -229,6 +229,7 @@ pub struct App {
     pub pending_input: Option<Input>,
     pub views: [Option<View>; 3],
     pub last_view: Option<View>,
+    pub updater: crate::update::Updater,
 }
 
 impl App {
@@ -288,6 +289,7 @@ impl App {
             pending_input: None,
             views: [None, None, None],
             last_view: None,
+            updater: Default::default(),
         };
         if let Some(p) = open {
             a.load(p);

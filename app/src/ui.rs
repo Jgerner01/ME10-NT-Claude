@@ -172,6 +172,7 @@ impl App {
                 }
             });
             ui.menu_button("Hilfe", |ui| {
+                self.updater.menu_entry(ui);
                 if ui.button("Info").clicked() {
                     self.show_about = true;
                     ui.close();
@@ -352,7 +353,7 @@ impl App {
         if self.show_about {
             let mut open = true;
             egui::Window::new("Info").open(&mut open).show(ctx, |ui| {
-                ui.label("ME10-Nachbau: 2D-Zeichnen und Bemaßen.");
+                ui.label(format!("ME10-Nachbau: 2D-Zeichnen und Bemaßen. Version {}", crate::version::VERSION));
                 ui.label("Speichern im DXF-Format; Lesen von DXF und ME10-MI-Dateien.");
             });
             self.show_about = open;
@@ -429,5 +430,10 @@ impl eframe::App for App {
         egui::Panel::left("layers").resizable(false).exact_size(170.0).show(ui, |ui| self.layer_panel(ui));
         egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::BLACK)).show(ui, |ui| self.canvas(ui));
         self.dialogs(&ctx);
+        // search for a new version once at start, never during a screenshot check
+        if self.frame == 1 && self.shot.is_none() {
+            self.updater.search_quietly(&ctx);
+        }
+        self.updater.show(&ctx, self.dirty);
     }
 }
