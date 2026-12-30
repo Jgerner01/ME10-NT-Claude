@@ -110,7 +110,9 @@ Werden seine Elemente gelöscht, erscheint wieder der automatische Rahmen. Code:
 ## Ändern
 
 - **Auswählen:** Ohne Befehl (*AUSWAHL*) Elemente anklicken oder ein Fenster aufziehen (links→rechts = ganz im Fenster,
-  rechts→links = berührt). *ALLES* oder `Strg+A` wählt alles außer Hilfslinien, Rechtsklick oder *Aufheben* hebt auf.
+  rechts→links = berührt). Das Mausrad zoomt dabei. *Umschalt* hält das Fenster fest: Die Maustaste darf losgelassen,
+  gezoomt und mit der mittleren Taste verschoben werden. Ohne *Umschalt* hängt der Endpunkt wieder an der Maus, ein
+  Klick schließt ab. *ALLES* oder `Strg+A` wählt alles außer Hilfslinien, Rechtsklick oder *Aufheben* hebt auf.
 - **Verschieben:** Ein gewähltes Element mit gedrückter Maustaste ziehen – die ganze Auswahl wandert mit. Genau geht es
   mit *BEWEGEN* über Bezugs- und Zielpunkt oder `@dx,dy`.
 - **Anschluss:** Punkte, die mit einem bewegten Punkt zusammenfallen, gehen mit. Linien und Rechtecke, die mitten auf

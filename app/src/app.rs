@@ -267,6 +267,8 @@ pub struct App {
     pub sel_done: bool,
     pub win_start: Option<V>,
     pub win_now: Option<V>,
+    /// das Fenster bleibt ohne gedrückte Maustaste offen (mit Umschalt losgelassen)
+    pub win_free: bool,
     pub stretch_win: Option<(V, V)>,
     pub boundary: Option<usize>,
     pub offset_dist: Option<f64>,
@@ -374,6 +376,7 @@ impl App {
             sel_done: false,
             win_start: None,
             win_now: None,
+            win_free: false,
             stretch_win: None,
             boundary: None,
             offset_dist: None,
@@ -444,6 +447,7 @@ impl App {
         self.sel_done = false;
         self.win_start = None;
         self.win_now = None;
+        self.win_free = false;
         self.stretch_win = None;
         self.boundary = None;
         self.offset_dist = None;

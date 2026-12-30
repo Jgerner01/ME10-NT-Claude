@@ -404,6 +404,23 @@ impl App {
         }
     }
 
+    /// Auswahlfenster fortführen; liefert die Ecken, sobald es fertig ist. Mit gedrückter Umschalttaste
+    /// bleibt es stehen, auch wenn die Maustaste losgelassen wird. Danach hängt der Endpunkt wieder an
+    /// der Maus. `set`: Klick auf der Zeichenfläche.
+    fn window_step(&mut self, mouse: Option<V>, down: bool, shift: bool, set: bool) -> Option<(V, V)> {
+        if shift {
+            self.win_free |= !down;
+            return None;
+        }
+        self.win_now = mouse.or(self.win_now);
+        let done = if self.win_free { set } else { !down };
+        if !done {
+            return None;
+        }
+        self.win_free = false;
+        self.win_start.take().zip(self.win_now.take())
+    }
+
     pub fn canvas(&mut self, ui: &mut egui::Ui) {
         let avail = ui.available_size();
         self.canvas_size = Some(avail);
@@ -417,7 +434,8 @@ impl App {
         let painter = painter.with_clip_rect(rect);
 
         if resp.hovered() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            // mit Umschalt liefert das Mausrad waagerechte Werte; gezoomt wird trotzdem
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y + if i.modifiers.shift { i.smooth_scroll_delta.x } else { 0.0 });
             if self.held.is_some() {
                 self.scale_held(ui);
             } else if scroll != 0.0 {
@@ -483,7 +501,7 @@ impl App {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
         // Texte und Maßtexte lassen sich ohne Werkzeug oder mit dem Text-Werkzeug ziehen
-        let movable = matches!(self.tool, Tool::None | Tool::Text) && self.pending_text.is_none() && !self.move_sheet;
+        let movable = matches!(self.tool, Tool::None | Tool::Text) && self.pending_text.is_none() && !self.move_sheet && self.win_start.is_none();
         if movable && self.held.is_none() && resp.hovered() && self.pick_text(self.raw_cursor).is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
@@ -524,7 +542,7 @@ impl App {
         }
 
         // gewählte Elemente ohne Befehl ziehen: die Auswahl wandert mit ihren Anschlüssen
-        if self.tool == Tool::None && self.held.is_none() && resp.drag_started_by(egui::PointerButton::Primary) {
+        if self.tool == Tool::None && self.held.is_none() && self.win_start.is_none() && resp.drag_started_by(egui::PointerButton::Primary) {
             if let Some(h) = ui.input(|i| i.pointer.press_origin()) {
                 let p = self.view.s2w(rect, h);
                 if self.on_selection(p, 8.0 / self.view.s) && (self.sel.len() > 1 || self.pick_text(p).is_none()) {
@@ -571,35 +589,41 @@ impl App {
 
         // window selection (drag with the left button while choosing elements)
         if selecting {
-            if resp.drag_started_by(egui::PointerButton::Primary) {
-                if let Some(h) = resp.interact_pointer_pos() {
+            if self.win_start.is_none() && resp.drag_started_by(egui::PointerButton::Primary) {
+                if let Some(h) = ui.input(|i| i.pointer.press_origin()) {
                     self.win_start = Some(self.view.s2w(rect, h));
+                    self.win_now = self.win_start;
                 }
             }
-            if let Some(a) = self.win_start {
-                if let Some(h) = resp.hover_pos().or(resp.interact_pointer_pos()) {
-                    let b = self.view.s2w(rect, h);
-                    self.win_now = Some(b);
-                    let (sa, sb) = (self.view.w2s(rect, a), self.view.w2s(rect, b));
-                    let r = Rect::from_two_pos(sa, sb);
-                    let crossing = sb.x < sa.x || self.tool == Tool::Stretch;
-                    let col = if crossing { Color32::from_rgb(60, 220, 60) } else { Color32::from_rgb(90, 140, 255) };
-                    painter.rect_filled(r, 0.0, col.gamma_multiply(0.12));
-                    painter.rect_stroke(r, 0.0, Stroke::new(1.0, col), egui::StrokeKind::Middle);
-                }
-                if resp.drag_stopped_by(egui::PointerButton::Primary) {
-                    let a = a;
-                    let b = self.win_now.unwrap_or(a);
-                    self.win_start = None;
-                    self.win_now = None;
-                    let px = self.view.w2s(rect, a).distance(self.view.w2s(rect, b));
-                    if px > 4.0 {
+            if self.win_start.is_some() {
+                let (down, shift) = ui.input(|i| (i.pointer.primary_down(), i.modifiers.shift));
+                let mouse = resp.hover_pos().or(resp.interact_pointer_pos()).map(|h| self.view.s2w(rect, h));
+                let set = resp.clicked_by(egui::PointerButton::Primary) || resp.drag_stopped_by(egui::PointerButton::Primary);
+                if resp.clicked_by(egui::PointerButton::Secondary) {
+                    (self.win_start, self.win_now, self.win_free) = (None, None, false);
+                    self.msg = self.prompt();
+                } else if let Some((a, b)) = self.window_step(mouse, down, shift, set) {
+                    if self.view.w2s(rect, a).distance(self.view.w2s(rect, b)) > 4.0 {
                         self.select_window(a, b);
                     }
+                } else if let (Some(a), Some(b)) = (self.win_start, self.win_now) {
+                    let crossing = b.x < a.x || self.tool == Tool::Stretch;
+                    let col = if crossing { Color32::from_rgb(60, 220, 60) } else { Color32::from_rgb(90, 140, 255) };
+                    let r = Rect::from_two_pos(self.view.w2s(rect, a), self.view.w2s(rect, b));
+                    painter.rect_filled(r, 0.0, col.gamma_multiply(0.12));
+                    painter.rect_stroke(r, 0.0, Stroke::new(1.0, col), egui::StrokeKind::Middle);
+                    self.msg = if shift {
+                        "Auswahlfenster gehalten: zoomen oder verschieben, dann Umschalt loslassen".into()
+                    } else if self.win_free {
+                        "Auswahlfenster: Endpunkt anklicken (Umschalt hält das Fenster, Rechtsklick bricht ab)".into()
+                    } else {
+                        "Auswahlfenster: Maustaste loslassen = auswählen, Umschalt halten = Fenster zum Zoomen festhalten".into()
+                    };
                 }
+                return;
             }
         } else {
-            self.win_start = None;
+            (self.win_start, self.win_free) = (None, false);
         }
 
         if let (true, Some((f, ..)), Some(at)) = (resp.clicked_by(egui::PointerButton::Primary), field, resp.interact_pointer_pos()) {
@@ -643,6 +667,76 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::App;
+
+    #[test]
+    fn selection_window_is_held_with_shift() {
+        let mut a = App::new(None, None);
+        let (p, q, r) = (v(0.0, 0.0), v(50.0, 50.0), v(900.0, 700.0));
+        // gewöhnlich: Loslassen schließt ab
+        (a.win_start, a.win_now) = (Some(p), Some(p));
+        assert_eq!(a.window_step(Some(q), true, false, false), None);
+        assert_eq!(a.window_step(Some(q), false, false, true), Some((p, q)));
+        // Umschalt: Taste loslassen, zoomen, klicken – das Fenster bleibt stehen
+        (a.win_start, a.win_now) = (Some(p), Some(q));
+        assert_eq!(a.window_step(Some(r), true, true, false), None);
+        assert_eq!(a.window_step(Some(r), false, true, true), None);
+        assert_eq!(a.win_now, Some(q));
+        // Umschalt losgelassen: Endpunkt hängt an der Maus, ein Klick schließt ab
+        assert_eq!(a.window_step(Some(r), false, false, false), None);
+        assert_eq!(a.win_now, Some(r));
+        assert_eq!(a.window_step(Some(r), false, false, true), Some((p, r)));
+        assert!(a.win_start.is_none() && !a.win_free);
+        // Maustaste durchgehend gehalten: Loslassen schließt wie gewohnt ab
+        (a.win_start, a.win_now) = (Some(p), Some(q));
+        a.window_step(Some(q), true, true, false);
+        assert_eq!(a.window_step(Some(r), true, false, false), None);
+        assert_eq!(a.window_step(Some(r), false, false, true), Some((p, r)));
+    }
+
+    #[test]
+    fn mouse_wheel_zooms_while_the_window_is_held() {
+        use egui::{Event, Modifiers, PointerButton};
+        let ctx = egui::Context::default();
+        let mut a = App::new(None, None);
+        a.view = View { c: v(0.0, 0.0), s: 1.0 };
+        a.fit_pending = false;
+        a.show_sheet = false;
+        a.doc.ents = [(-50.0, 0), (300.0, 0)].map(|(x, layer)| Ent { width: None, layer, color: None, kind: Kind::Line { a: v(x, -10.0), b: v(x + 20.0, 10.0) } }).to_vec();
+        let mut time = 0.0;
+        let mut frame = |a: &mut App, modifiers: Modifiers, mut events: Vec<Event>| {
+            events.insert(0, Event::ModifiersChanged(modifiers));
+            time += 0.1;
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))), time: Some(time), events, ..Default::default() };
+            let _ = ctx.run_ui(input, |ui| a.canvas(ui));
+        };
+        let none = Modifiers::NONE;
+        let button = |pos, pressed, modifiers| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers };
+        let (p, q) = (pos2(300.0, 200.0), pos2(420.0, 380.0));
+        frame(&mut a, none, vec![Event::PointerMoved(p)]);
+        frame(&mut a, none, vec![button(p, true, none)]);
+        frame(&mut a, none, vec![Event::PointerMoved(q)]);
+        frame(&mut a, none, vec![]);
+        let start = a.win_start.expect("Fenster begonnen");
+        // Umschalt halten, Maustaste loslassen, mit dem Rad herauszoomen
+        frame(&mut a, Modifiers::SHIFT, vec![button(q, false, Modifiers::SHIFT)]);
+        let before = a.view.s;
+        frame(&mut a, Modifiers::SHIFT, vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, -10.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers: Modifiers::SHIFT }]);
+        for _ in 0..10 {
+            frame(&mut a, Modifiers::SHIFT, vec![]);
+        }
+        assert!(a.view.s < before * 0.9, "gezoomt: {}", a.view.s);
+        assert_eq!(a.win_start, Some(start));
+        assert!(a.sel.is_empty() && a.win_free);
+        // Umschalt loslassen, Endpunkt der Maus nachführen und mit einem Klick abschließen
+        let r = pos2(780.0, 560.0);
+        frame(&mut a, none, vec![Event::PointerMoved(r)]);
+        frame(&mut a, none, vec![]);
+        assert!(a.win_now.is_some_and(|n| n.x > 300.0));
+        frame(&mut a, none, vec![button(r, true, none)]);
+        frame(&mut a, none, vec![button(r, false, none)]);
+        assert!(a.win_start.is_none());
+        assert_eq!(a.sel, vec![0, 1]);
+    }
 
     #[test]
     fn line_snap_catches_lines_after_points_and_follows_ortho() {
