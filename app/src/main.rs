@@ -1,3 +1,6 @@
+// ohne Konsolenfenster starten (nur Release; Debug-Builds behalten die Konsole für Meldungen)
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod dxf;
 mod geom;
@@ -7,6 +10,8 @@ mod draw;
 mod ui;
 mod modify;
 mod menu;
+mod files;
+mod settings;
 mod update;
 mod version;
 

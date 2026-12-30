@@ -83,12 +83,15 @@ pub fn read_mi(bytes: &[u8]) -> Result<Drawing, String> {
     if pts.is_empty() && recs.iter().all(|r| r.first().map(|s| s != "LIN").unwrap_or(true)) {
         return Err("Keine ME10-Geometrie gefunden".into());
     }
+    // up to format 2.20 the geometry records have one field less before the attribute count
+    let version = text.lines().take(40).map(str::trim_end).find_map(|l| (l.len() == 4 && l.as_bytes()[1] == b'.').then(|| l.parse::<f64>().ok()).flatten());
+    let np = if version.is_some_and(|v| v < 2.205) { 5 } else { 6 };
     let mut doc = Drawing::default();
     doc.layers.truncate(1);
     doc.layers[0].name = "0".into();
     let mut count = 0usize;
     for r in &recs {
-        if r.len() < 8 {
+        if r.len() < np + 2 {
             continue;
         }
         let kind = r[0].as_str();
@@ -96,13 +99,13 @@ pub fn read_mi(bytes: &[u8]) -> Result<Drawing, String> {
             continue;
         }
         let col = num(&r[2]) as i64;
-        let n = num(&r[6]) as usize;
-        let k = 7 + n;
+        let n = num(&r[np]) as usize;
+        let k = np + 1 + n;
         if r.len() < k {
             continue;
         }
         let mut layer = "0".to_string();
-        for a in &r[7..k] {
+        for a in &r[np + 1..k] {
             if let Some(t) = attr.get(&(num(a) as i64)) {
                 if let Some(rest) = t.strip_prefix("LAYER:") {
                     layer = rest.trim().to_string();
@@ -167,8 +170,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn old_and_new_record_layout() {
+        // 2.20: one field less before the attribute count than 2.31
+        for (version, line) in [("2.20", "LIN\n9\n7\n0\n0\n1\n2\n5\n6"), ("2.31", "LIN\n9\n7\n0\n0\n0\n1\n2\n5\n6")] {
+            let file = format!("#~1\n{version}\n#~7\nASSP\n2\n1\nLAYER: 3\n|~\nP\n5\n0\n0\n|~\nP\n6\n10\n0\n|~\n{line}\n|~\n");
+            let d = read_mi(file.as_bytes()).unwrap();
+            assert_eq!(d.ents.len(), 1, "{version}");
+            assert!(matches!(d.ents[0].kind, Kind::Line { b, .. } if b.x == 10.0), "{version}");
+            assert_eq!(d.layers[d.ents[0].layer].name, "3", "{version}");
+        }
+    }
+
+    #[test]
     fn roman8_umlauts() {
         let s: String = [0xD8, 0xDA, 0xDB, 0xCC, 0xCE, 0xCF, 0xDE, b'A'].iter().map(|&b| roman8(b)).collect();
         assert_eq!(s, "ÄÖÜäöüßA");
     }
 }
+

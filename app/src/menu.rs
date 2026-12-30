@@ -47,10 +47,10 @@ pub enum Act {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Style {
-    Head,   // yellow
-    Cmd,    // white box, black text
-    Sub,    // cyan box
-    Opt,    // black box, white text
+    Head,   // title, muted olive
+    Cmd,    // command, slate
+    Sub,    // sub command, muted teal
+    Opt,    // option, near black
     Green,
     Blue,
     Red,
@@ -223,17 +223,23 @@ pub fn main_menu() -> Vec<Cell> {
     ]
 }
 
+// dunkle Pastelltöne
+const HEAD: Color32 = Color32::from_rgb(110, 102, 64);
+const ACTIVE: Color32 = Color32::from_rgb(138, 100, 64);
+const TEXT: Color32 = Color32::from_rgb(236, 234, 230);
+const EMPTY: Color32 = Color32::from_rgb(22, 24, 28);
+
 fn colors(s: Style) -> (Color32, Color32) {
     match s {
-        Style::Head => (Color32::from_rgb(255, 255, 0), Color32::BLACK),
-        Style::Cmd => (Color32::from_gray(245), Color32::BLACK),
-        Style::Sub => (Color32::from_rgb(0, 255, 255), Color32::BLACK),
-        Style::Opt => (Color32::BLACK, Color32::from_gray(240)),
-        Style::Green => (Color32::from_rgb(0, 255, 0), Color32::BLACK),
-        Style::Blue => (Color32::from_rgb(30, 30, 255), Color32::from_gray(235)),
-        Style::Red => (Color32::from_rgb(255, 0, 0), Color32::BLACK),
-        Style::Pink => (Color32::from_rgb(255, 0, 255), Color32::BLACK),
-        Style::Empty => (Color32::BLACK, Color32::BLACK),
+        Style::Head => (HEAD, TEXT),
+        Style::Cmd => (Color32::from_rgb(63, 70, 82), TEXT),
+        Style::Sub => (Color32::from_rgb(52, 90, 96), TEXT),
+        Style::Opt => (Color32::from_rgb(34, 37, 43), TEXT),
+        Style::Green => (Color32::from_rgb(67, 96, 72), TEXT),
+        Style::Blue => (Color32::from_rgb(65, 70, 114), TEXT),
+        Style::Red => (Color32::from_rgb(115, 67, 74), TEXT),
+        Style::Pink => (Color32::from_rgb(115, 67, 74), TEXT),
+        Style::Empty => (EMPTY, EMPTY),
     }
 }
 
@@ -344,12 +350,12 @@ impl App {
                     self.msg = format!("Fenster {} ist noch leer", i + 1);
                 }
             }
-            Act::FileOpen => self.open_dialog(false),
+            Act::FileOpen => self.open_dialog(),
             Act::FileSave => match self.file.clone() {
-                Some(f) => self.save_to(f),
-                None => self.open_dialog(true),
+                Some(f) => { self.save_to(f); }
+                None => { self.save_as(); },
             },
-            Act::FileSaveAs => self.open_dialog(true),
+            Act::FileSaveAs => { self.save_as(); },
             Act::FileNew => self.new_doc(),
         }
     }
@@ -357,7 +363,7 @@ impl App {
     fn draw_cell(&mut self, ui: &mut egui::Ui, cell: Cell, w: f32, h: f32) -> Option<Act> {
         let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
         if cell.style == Style::Empty {
-            ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
+            ui.painter().rect_filled(rect, 0.0, EMPTY);
             ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, Color32::from_gray(35)), egui::StrokeKind::Inside);
             return None;
         }
@@ -365,10 +371,10 @@ impl App {
         let active = self.act_active(cell.act);
         if active && cell.act != Act::None {
             if matches!(cell.style, Style::Opt) {
-                bg = Color32::from_rgb(255, 150, 0);
-                fg = Color32::BLACK;
+                bg = ACTIVE;
+                fg = TEXT;
             } else if !matches!(cell.style, Style::Head | Style::Blue | Style::Red) || matches!(cell.act, Act::Snap | Act::Grid | Act::Ortho | Act::Menu(_)) {
-                bg = Color32::from_rgb(255, 150, 0);
+                bg = ACTIVE;
             }
         }
         if resp.hovered() {
@@ -407,8 +413,8 @@ impl App {
 
     fn title_bar(ui: &mut egui::Ui, text: &str) {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-        ui.painter().rect_filled(rect, 0.0, Color32::from_rgb(255, 255, 0));
-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::monospace(12.0), Color32::BLACK);
+        ui.painter().rect_filled(rect, 0.0, HEAD);
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, FontId::monospace(12.0), TEXT);
     }
 
     pub fn sub_menu_panel(&mut self, ui: &mut egui::Ui) {

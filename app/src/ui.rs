@@ -126,18 +126,20 @@ impl App {
                     ui.close();
                 }
                 if ui.button("Öffnen (DXF / ME10 MI) …").clicked() {
-                    self.open_dialog(false);
+                    self.open_dialog();
                     ui.close();
                 }
                 if ui.button("Speichern (DXF)").clicked() {
-                    match self.file.clone() {
-                        Some(f) => self.save_to(f),
-                        None => self.open_dialog(true),
-                    }
+                    self.save();
                     ui.close();
                 }
                 if ui.button("Speichern unter …").clicked() {
-                    self.open_dialog(true);
+                    self.save_as();
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Einstellungen …").clicked() {
+                    self.open_settings();
                     ui.close();
                 }
                 ui.separator();
@@ -282,7 +284,7 @@ impl App {
         if let Some((save, p)) = action {
             self.dlg = None;
             if save {
-                self.save_to(p)
+                self.save_to(p);
             } else {
                 self.load(p)
             }
@@ -434,6 +436,8 @@ impl eframe::App for App {
         if self.frame == 1 && self.shot.is_none() {
             self.updater.search_quietly(&ctx);
         }
-        self.updater.show(&ctx, self.dirty);
+        let unsaved = self.updater.is_open() && self.unsaved();
+        self.updater.show(&ctx, unsaved);
+        self.file_windows(&ctx);
     }
 }

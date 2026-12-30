@@ -194,7 +194,15 @@ pub struct App {
     pub snap_mark: Option<V>,
     pub file: Option<PathBuf>,
     pub dlg: Option<FileDlg>,
-    pub dirty: bool,
+    /// DXF-Stand beim letzten Laden/Speichern
+    pub saved: Vec<u8>,
+    /// zuletzt geladene oder gespeicherte Datei (auch MI)
+    pub source: Option<PathBuf>,
+    pub pending: Option<crate::files::Pending>,
+    pub quit_confirmed: bool,
+    pub prefs: crate::settings::Settings,
+    pub prefs_file: Option<PathBuf>,
+    pub prefs_edit: Option<crate::settings::Settings>,
     pub text_h: f64,
     pub hatch_angle: f64,
     pub hatch_dist: f64,
@@ -256,7 +264,13 @@ impl App {
             snap_mark: None,
             file: None,
             dlg: None,
-            dirty: false,
+            saved: Vec::new(),
+            source: None,
+            pending: None,
+            quit_confirmed: false,
+            prefs: Default::default(),
+            prefs_file: None,
+            prefs_edit: None,
             text_h: 3.5,
             hatch_angle: 45.0,
             hatch_dist: 2.0,
@@ -291,85 +305,8 @@ impl App {
             last_view: None,
             updater: Default::default(),
         };
-        if let Some(p) = open {
-            a.load(p);
-        }
+        a.start(open);
         a
-    }
-
-    // -------------------------------------------------------------- file handling
-
-    pub fn load(&mut self, path: PathBuf) {
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                let is_mi = mi::looks_like_mi(&bytes);
-                let res = if is_mi { mi::read_mi(&bytes) } else { dxf::read_dxf(&bytes) };
-                match res {
-                    Ok(d) => {
-                        let n = d.ents.len();
-                        self.doc = d;
-                        self.undo.clear();
-                        self.redo.clear();
-                        self.cancel();
-                        self.file = if is_mi { None } else { Some(path.clone()) };
-                        self.dirty = is_mi;
-                        self.fit_pending = true;
-                        self.sel_layer = 0;
-                        self.msg = format!("{} gelesen: {} Elemente, {} Layer", path.display(), n, self.doc.layers.len());
-                    }
-                    Err(e) => self.msg = format!("Fehler beim Lesen: {}", e),
-                }
-            }
-            Err(e) => self.msg = format!("Datei nicht lesbar: {}", e),
-        }
-    }
-
-    pub fn save_to(&mut self, mut path: PathBuf) {
-        if path.extension().is_none() {
-            path.set_extension("dxf");
-        }
-        match std::fs::write(&path, dxf::write_dxf(&self.doc)) {
-            Ok(_) => {
-                self.msg = format!("Gespeichert als DXF: {}", path.display());
-                self.file = Some(path);
-                self.dirty = false;
-            }
-            Err(e) => self.msg = format!("Speichern fehlgeschlagen: {}", e),
-        }
-    }
-
-    pub fn open_dialog(&mut self, save: bool) {
-        let dir = self.file.as_ref().and_then(|f| f.parent().map(|p| p.to_path_buf())).or_else(|| std::env::current_dir().ok()).unwrap_or_else(|| PathBuf::from("."));
-        let name = self.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| if save { "zeichnung.dxf".into() } else { String::new() });
-        // standard Windows file dialog
-        let dlg = rfd::FileDialog::new().set_directory(&dir);
-        if save {
-            let picked = dlg.set_title("Speichern unter (DXF)").set_file_name(if name.is_empty() { "zeichnung.dxf".to_string() } else { name }).add_filter("DXF-Zeichnung (*.dxf)", &["dxf"]).save_file();
-            if let Some(p) = picked {
-                self.save_to(p);
-            }
-        } else {
-            let picked = dlg
-                .set_title("Öffnen")
-                .add_filter("Zeichnungen (DXF, ME10 MI)", &["dxf", "DXF", "mi", "MI"])
-                .add_filter("DXF-Zeichnung (*.dxf)", &["dxf"])
-                .add_filter("ME10-Modell (*.mi)", &["mi"])
-                .add_filter("Alle Dateien", &["*"])
-                .pick_file();
-            if let Some(p) = picked {
-                self.load(p);
-            }
-        }
-    }
-
-    pub fn new_doc(&mut self) {
-        self.doc = Drawing::default();
-        self.undo.clear();
-        self.redo.clear();
-        self.file = None;
-        self.dirty = false;
-        self.cancel();
-        self.msg = "Neue Zeichnung".into();
     }
 
     // -------------------------------------------------------------- undo
@@ -380,7 +317,6 @@ impl App {
             self.undo.remove(0);
         }
         self.redo.clear();
-        self.dirty = true;
     }
 
     pub fn do_undo(&mut self) {
@@ -788,10 +724,10 @@ impl App {
             "FANG" | "SNAP" => self.snap_obj = !self.snap_obj,
             "ORTHO" => self.ortho = !self.ortho,
             "NEU" | "NEW" => self.new_doc(),
-            "OEFFNEN" | "OPEN" => self.open_dialog(false),
+            "OEFFNEN" | "OPEN" => self.open_dialog(),
             "SPEICHERN" | "SAVE" => match self.file.clone() {
-                Some(f) => self.save_to(f),
-                None => self.open_dialog(true),
+                Some(f) => { self.save_to(f); }
+                None => { self.save_as(); },
             },
             _ => {
                 if let Some(p) = self.parse_point(&s) {

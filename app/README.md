@@ -45,3 +45,10 @@ Neue Version veröffentlichen:
 ## Starter
 
 `starter/` ist ein kleines Programm zum Weitergeben: Es lädt die neueste Version aus dem Release, prüft sie, installiert sie nach `%LOCALAPPDATA%\Programs\ME10-NT` und legt eine Desktop-Verknüpfung an.
+
+## Dateien und Einstellungen
+
+- Gespeichert wird immer als DXF; MI-Dateien (meist ohne Endung) werden nur gelesen.
+- Vor Beenden, Neu und Öffnen fragt das Programm bei ungespeicherter Zeichnung nach.
+- Die zuletzt benutzte Zeichnung wird beim Start geladen.
+- *Datei → Einstellungen* speichert Vorgaben in `%APPDATA%\ME10-NT\einstellungen.json` (Code: `src/settings.rs`).

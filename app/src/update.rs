@@ -333,6 +333,10 @@ impl Updater {
     }
 
 
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     /// Menüeintrag „Nach Updates suchen …“
     pub fn menu_entry(&mut self, ui: &mut egui::Ui) {
         if ui.button("Nach Updates suchen …").clicked() {
