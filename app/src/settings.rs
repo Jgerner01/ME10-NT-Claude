@@ -18,6 +18,8 @@ pub struct Settings {
     /// zuletzt benutzte Zeichnung beim Start laden
     pub load_last: bool,
     pub last_file: Option<PathBuf>,
+    /// Zielordner für heruntergeladene Anleitungen (leer = Download-Ordner)
+    pub manual_dir: String,
     pub grid_step: f64,
 
     // Blatt und Rahmen
@@ -104,6 +106,7 @@ impl Default for Settings {
             version_dir: String::new(),
             load_last: true,
             last_file: None,
+            manual_dir: String::new(),
             grid_step: 10.0,
             default_scale: 10.0,
             default_format: Format::A4,

@@ -142,6 +142,9 @@ impl App {
                     let default = versions::root(&edit.drawing_dir, "").display().to_string();
                     folder(ui, &mut edit.version_dir, default);
                     ui.add_space(4.0);
+                    ui.label("Ordner für heruntergeladene Anleitungen:");
+                    folder(ui, &mut edit.manual_dir, "Download-Ordner".into());
+                    ui.add_space(4.0);
                     ui.checkbox(&mut edit.load_last, "Zuletzt benutzte Zeichnung beim Start laden");
                     egui::Grid::new("general").num_columns(2).show(ui, |ui| number(ui, "Rasterweite (mm in der Zeichnung)", &mut edit.grid_step, 0.1..=1000.0));
                     ui.separator();
@@ -284,7 +287,7 @@ impl App {
                         number(ui, "Schraffurwinkel (Grad)", &mut self.hatch_angle, -180.0..=180.0);
                         number(ui, "Schraffurabstand (mm auf Papier)", &mut self.hatch_dist, 0.1..=100.0);
                     });
-                    if ui.button("Als Vorgabe übernehmen ↓").clicked() {
+                    if ui.button("Als Vorgabe übernehmen").clicked() {
                         (edit.text_size, edit.arrow_len, edit.ext_len, edit.offset_point) = (st.text_size, st.arrow_len, st.ext_len, st.offset_point);
                         (edit.text_gap, edit.offset_line, edit.decimals) = (st.text_gap, st.offset_line, st.decimals);
                         (edit.hatch_angle, edit.hatch_dist) = (self.hatch_angle, self.hatch_dist);

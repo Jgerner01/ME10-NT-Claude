@@ -306,6 +306,7 @@ pub struct App {
     pub views: [Option<View>; 3],
     pub last_view: Option<View>,
     pub updater: crate::update::Updater,
+    pub manuals: crate::manual::Manuals,
 }
 
 impl App {
@@ -405,6 +406,7 @@ impl App {
             views: [None, None, None],
             last_view: None,
             updater: Default::default(),
+            manuals: Default::default(),
         };
         a.start(open);
         a

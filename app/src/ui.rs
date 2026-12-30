@@ -220,11 +220,14 @@ impl App {
                 let size = [img.width() as usize, img.height() as usize];
                 ctx.load_texture("logo", egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()), egui::TextureOptions::LINEAR)
             });
+            let logo = (logo.id(), logo.size_vec2());
             egui::Window::new("Info").open(&mut open).show(ctx, |ui| {
-                ui.vertical_centered(|ui| ui.image((logo.id(), logo.size_vec2())));
+                ui.vertical_centered(|ui| ui.image(logo));
                 ui.add_space(6.0);
                 ui.label(format!("ME10-Nachbau: 2D-Zeichnen und Bemaßen. Version {}", crate::version::VERSION));
                 ui.label("Speichern im DXF-Format; Lesen von DXF und ME10-MI-Dateien.");
+                ui.separator();
+                self.manuals_ui(ui);
             });
             self.show_about = open;
         }

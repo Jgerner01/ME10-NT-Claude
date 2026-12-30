@@ -15,6 +15,7 @@ mod modify;
 mod corner;
 mod props;
 mod layers;
+mod manual;
 mod menu;
 mod files;
 mod settings;

@@ -107,7 +107,7 @@ pub fn read_release(json: &str, current: &str) -> Result<Option<Info>> {
     Ok((safe && info.size > 0 && info.size <= MAX_SIZE).then_some(info))
 }
 
-fn agent(timeout: Option<Duration>) -> ureq::Agent {
+pub fn agent(timeout: Option<Duration>) -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(timeout)
         .timeout_connect(Some(CONNECT_TIMEOUT))
@@ -117,7 +117,7 @@ fn agent(timeout: Option<Duration>) -> ureq::Agent {
         .into()
 }
 
-fn get(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Response<ureq::Body>> {
+pub fn get(agent: &ureq::Agent, url: &str) -> Result<ureq::http::Response<ureq::Body>> {
     let response = agent.get(url).call().context("Verbindung fehlgeschlagen")?;
     if !response.status().is_success() {
         bail!("Der Server antwortete mit Status {}.", response.status().as_u16());

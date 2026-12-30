@@ -5,6 +5,14 @@ Nachbau der wichtigsten 2D-Funktionen von HP ME10 (Zeichnen, Ändern, Bemaßen) 
 - Speichern: DXF (R12, ASCII)
 - Lesen: DXF und ME10-Modelldateien (`.mi`)
 
+## Anleitungen
+
+- [Schnelleinstieg](anleitung/ME10-NT-Schnelleinstieg.docx): in etwa zehn Schritten zur ersten gedruckten Zeichnung
+- [Handbuch](anleitung/ME10-NT-Handbuch.docx): alle Funktionen mit Bildern
+
+Im Programm lassen sich beide unter *Hilfe → Info* herunterladen (aus dem neuesten Release; Zielordner: *Einstellungen → Allgemein*).
+Code: `src/manual.rs`.
+
 ## In Visual Studio Code arbeiten
 
 1. Ordner `app` (oder die Datei `me10-nt.code-workspace`) in VS Code öffnen.
@@ -40,7 +48,9 @@ Neue Version veröffentlichen:
 
 1. `version` in `Cargo.toml` erhöhen.
 2. `pwsh -File tools\Release-Paket.ps1`
-3. GitHub-Release mit Tag `v<Version>` anlegen und beide Dateien aus `dist` anhängen.
+3. GitHub-Release mit Tag `v<Version>` anlegen und die Dateien dieser Version aus `dist` anhängen: ZIP und Prüfsumme (mit und
+   ohne Versionsnummer), `ME10-NT-Starter.exe` und beide Anleitungen (`*.docx`). Fehlen die Anleitungen, scheitert ihr
+   Download im Programm.
 
 ## Starter
 

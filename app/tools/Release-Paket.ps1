@@ -40,4 +40,6 @@ $ok = $LASTEXITCODE -eq 0
 Pop-Location
 if (-not $ok) { throw "Der Starter wurde nicht gebaut." }
 Copy-Item (Join-Path $zielordner "release\me10_starter.exe") "dist\ME10-NT-Starter.exe" -Force
+# Anleitungen für den Download im Fenster „Info“ (releases/latest/download/...)
+Copy-Item "anleitung\*.docx" "dist" -Force
 Write-Host "Alle Dateien aus dist an das Release anhaengen."
